@@ -209,9 +209,11 @@ func (x *Index) buildRoutes() {
 	sort.SliceStable(explicit, func(i, j int) bool { return explicit[i].priority < explicit[j].priority })
 	for _, c := range explicit {
 		if counts[candidate{nil, c.slug, c.priority}] > 1 {
+			x.warn("自定义地址重复", c.note.Key, c.slug)
 			continue
 		}
 		if owner := x.routes[c.slug]; owner != "" && owner != c.note.Key {
+			x.warn("自定义地址冲突", c.note.Key, owner)
 			continue
 		}
 		if dir := x.folderKeys[c.slug]; dir != "" {

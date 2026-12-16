@@ -124,3 +124,20 @@ export function recentNotes(list,settings){
   const limit=settings?.limit>0?settings.limit:5
   return [...list].sort((a,b)=>b.recent-a.recent).slice(0,limit)
 }
+
+// A reciprocal pair belongs in one group, even with several mentions or embeds.
+export function relatedNotes(list,key){
+ const outgoing=new Set(list.find(n=>n.key===key)?.links)
+ const mutual=[],incoming=[],other=[]
+ for(const n of list){
+  if(n.key===key)continue
+  const back=n.links?.includes(key)
+  if(outgoing.has(n.key))(back?mutual:other).push(n)
+  else if(back)incoming.push(n)
+ }
+ return [
+  {title:'互相引用',notes:mutual},
+  {title:'引用本文',notes:incoming},
+  {title:'本文引用',notes:other}
+ ].filter(group=>group.notes.length)
+}

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {bannerItems,bannerLinks,localLink,pageLoader,routeOf,resolveRoute} from './navigation.js'
+import {relatedNotes,bannerItems,bannerLinks,localLink,pageLoader,routeOf,resolveRoute} from './navigation.js'
 test('单个直达、旧下拉和混合入口兼容',()=>{
  const single={label:'Docs',url:'/wiki/docs'}
  const group={label:'Tools',links:[{name:'Site',url:'https://example.org'}]}
@@ -122,4 +122,12 @@ test('原始目录路径保留中文、空格、百分号与井号',()=>{
  assert.equal(u.hash,'')
  assert.equal(decodeURIComponent(u.pathname),'/wiki/'+key)
  assert.equal(canonicalRoute(u,index).folder,key)
+})
+
+test('互链只显示一次，去除自链和不存在的目标，区分同名路径',()=>{
+ const list=[{key:'a',links:['a','b','b','c','gone']},{key:'b',title:'硬件',links:['a']},{key:'c',title:'硬件'},{key:'d',links:['a']},{key:'e'}]
+ assert.deepEqual(relatedNotes(list,'a').map(g=>[g.title,g.notes.map(n=>n.key)]),[
+  ['互相引用',['b']],['引用本文',['d']],['本文引用',['c']]
+ ])
+ assert.deepEqual(relatedNotes(list,'e'),[])
 })

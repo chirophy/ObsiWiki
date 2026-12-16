@@ -144,7 +144,7 @@ for(const type of ['image','link_open']){
         return '<a rel="noreferrer" target="_blank" href="'+href+'">'+name+'</a>'
       }catch{return '图片地址不可用'}
     }
-    if(type==='link_open'&&url.startsWith('/wiki/'))return self.renderToken(ts,i,o)
+    if(type==='link_open'&&/^\/wiki(?:[/?#]|$)/.test(url))return self.renderToken(ts,i,o)
     if(!/^(?:[a-z]+:|\/\/|#)/i.test(url)){
       const [name,h]=url.split('#')
       const k=env.find(decode(name),env.key)

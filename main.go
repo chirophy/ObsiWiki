@@ -23,6 +23,8 @@ import (
 var static embed.FS
 
 type Note struct {
+	Links                                       []string `json:"links,omitempty"`
+	doc                                         documentLinks
 	id                                          string
 	Permalink                                   string `json:"permalink,omitempty"`
 	Key                                         string `json:"key"`
@@ -39,6 +41,8 @@ type Note struct {
 }
 type Stamp struct{ Size, Time int64 }
 type Index struct {
+	findings   []finding
+	invalid    map[string]bool
 	Redirect   bool              `json:"redirect"`
 	Folders    map[string]string `json:"folders,omitempty"`
 	folderKeys map[string]string
@@ -67,6 +71,10 @@ func env(key, fallback string) string {
 }
 
 func parseNote(key string, raw []byte) *Note {
+	n, _ := parseDocument(key, raw)
+	return n
+}
+func parseDocument(key string, raw []byte) (*Note, bool) {
 	body := strings.ReplaceAll(strings.TrimPrefix(string(raw), "\ufeff"), "\r\n", "\n")
 	var meta struct {
 		ID      yaml.Node `yaml:"id"`
@@ -85,8 +93,11 @@ func parseNote(key string, raw []byte) *Note {
 		for i < len(lines) && strings.TrimSpace(lines[i]) != "---" {
 			i++
 		}
-		if i == len(lines) || yaml.Unmarshal([]byte(strings.Join(lines[1:i], "\n")), &meta) != nil || meta.Draft || (meta.Publish != nil && !*meta.Publish) {
-			return nil
+		if i == len(lines) || yaml.Unmarshal([]byte(strings.Join(lines[1:i], "\n")), &meta) != nil {
+			return nil, true
+		}
+		if meta.Draft || (meta.Publish != nil && !*meta.Publish) {
+			return nil, false
 		}
 		body = strings.Join(lines[i+1:], "\n")
 	}
@@ -123,8 +134,8 @@ func parseNote(key string, raw []byte) *Note {
 		id: meta.ID.Value, Key: key, Title: title, Body: body, Order: meta.Order,
 		slug: meta.Slug, date: date, Recent: recent,
 		searchTitle: strings.ToLower(title), searchPath: strings.ToLower(key),
-		spelling: full, initials: short, text: strings.ToLower(body),
-	}
+		spelling: full, initials: short, text: strings.ToLower(body), doc: extractLinks(body),
+	}, false
 }
 
 type homeSettings struct {
@@ -238,7 +249,7 @@ func imageFile(k string) bool {
 }
 func (w *Wiki) scan() error {
 	old := w.current.Load()
-	idx := &Index{Version: time.Now().UnixMilli(), Site: env("SITE_TITLE", "ObsiWiki"), List: []*Note{}, Images: []string{}, notes: map[string]*Note{}, files: map[string]Stamp{}}
+	idx := &Index{invalid: map[string]bool{}, Version: time.Now().UnixMilli(), Site: env("SITE_TITLE", "ObsiWiki"), List: []*Note{}, Images: []string{}, notes: map[string]*Note{}, files: map[string]Stamp{}}
 	changed := old == nil
 	err := filepath.WalkDir(w.root, func(file string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -300,7 +311,9 @@ func (w *Wiki) scan() error {
 			return nil
 		}
 		var n *Note
+		var invalid bool
 		if same {
+			invalid = old.invalid[k]
 			if prev := old.notes[k]; prev != nil {
 				copyNote := *prev
 				n = &copyNote
@@ -310,7 +323,11 @@ func (w *Wiki) scan() error {
 			if e != nil {
 				return e
 			}
-			n = parseNote(k, data)
+			n, invalid = parseDocument(k, data)
+		}
+		if invalid {
+			idx.invalid[k] = true
+			idx.warn("YAML 无效或未闭合", k, "")
 		}
 		if n != nil {
 			if n.Recent == 0 {
@@ -339,6 +356,7 @@ func (w *Wiki) scan() error {
 		idx.Site = title
 	}
 	idx.organize()
+	idx.buildLinks()
 	w.current.Store(idx)
 	return nil
 }
@@ -528,9 +546,13 @@ func main() {
 	if err = w.scan(); err != nil {
 		log.Fatal(err)
 	}
+	if len(os.Args) == 2 && os.Args[1] == "check" {
+		w.current.Load().report(os.Stdout)
+		return
+	}
 	if len(os.Args) > 1 {
 		if os.Args[1] != "assign-ids" || len(os.Args) > 3 || (len(os.Args) == 3 && os.Args[2] != "--write") {
-			log.Fatal("usage: ObsiWiki [assign-ids [--write]]")
+			log.Fatal("usage: ObsiWiki [check | assign-ids [--write]]")
 		}
 		if err := w.assignIDs(len(os.Args) == 3); err != nil {
 			log.Fatal(err)

@@ -11,7 +11,7 @@ FROM golang:1.27-alpine AS server
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-COPY main.go routing.go ids.go ./
+COPY main.go routing.go ids.go links.go ./
 COPY --from=ui /src/dist ./dist
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /wiki .
 

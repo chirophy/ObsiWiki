@@ -1,7 +1,7 @@
 <script setup>
 import {computed,ref,shallowRef,onMounted,nextTick,watch} from 'vue'
 import {Link2,ArrowRight,ArrowUpRight,ArrowLeft,Search,Sun,Moon,Menu,List,BookOpen,FileText,Monitor,Network,Container,HardDrive,Code,Bookmark,PenLine,Layers,Folder,ChevronRight} from '@lucide/vue'
-import {bannerItems,canonicalRoute,catalog,sections,recentNotes,routeOf,localLink,pageLoader,resolveRoute} from './navigation.js'
+import {relatedNotes,bannerItems,canonicalRoute,catalog,sections,recentNotes,routeOf,localLink,pageLoader,resolveRoute} from './navigation.js'
 import Landscape from './Landscape.vue'
 import SearchDialog from './SearchDialog.vue'
 import Lightbox from './Lightbox.vue'
@@ -15,6 +15,7 @@ const dialog=ref(),viewer=ref(),active=ref(''),article=ref()
 const key=computed(()=>resolveRoute(index.value,route.value))
 const pos=computed(()=>index.value.list.findIndex(d=>d.key===key.value))
 const current=computed(()=>index.value.list[pos.value])
+const related=computed(()=>current.value?relatedNotes(index.value.list,current.value.key):[])
 const copyLabel=ref('复制永久链接')
 let copyTimer
 watch(key,()=>{copyLabel.value='复制永久链接'})
@@ -295,6 +296,14 @@ function loadImage(event){
 <template v-else>
 <h1>{{current?.title||(index.version?(overview?'分类已移动或暂无公开笔记':index.list.length?'笔记已移动或未发布':'暂无公开笔记'):'正在加载…')}}</h1>
 <article ref="article" @click="loadImage" @keydown="previewKey" v-html="page?.html"></article>
+<section v-if="related.length" class="related" aria-label="关联笔记">
+ <section v-for="section in related" :key="section.title">
+  <h2><Link2/>{{section.title}} <small>{{section.notes.length}}</small></h2>
+  <a v-for="n in section.notes" :key="n.key" :href="url(n.key)">
+   <span>{{n.title}}</span><small>{{n.key}}</small><ArrowUpRight/>
+  </a>
+ </section>
+</section>
 <div class="pager" v-if="pos>=0"><template v-for="dir in [-1,1]"><a v-if="index.list[pos+dir]" :class="{next:dir>0}" :href="url(index.list[pos+dir].key)"><small>{{dir<0?'← 上一篇':'下一篇 →'}}</small>{{index.list[pos+dir].title}}</a></template></div>
 </template>
 </main>

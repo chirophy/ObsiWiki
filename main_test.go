@@ -490,3 +490,78 @@ func TestRankedSearch(t *testing.T) {
 		t.Fatal("all terms required")
 	}
 }
+
+func TestImportedReferences(t *testing.T) {
+	d := extractLinks("<aside>提示 [[说明]]</aside>\n\n[参考][id]\n\n[id]: other.md\n\nhttps://example.notion.site/old")
+	if len(d.refs) != 3 || d.refs[0].raw != "说明" || d.refs[1].raw != "other.md" || d.refs[2].raw != "https://example.notion.site/old" {
+		t.Fatalf("%+v", d.refs)
+	}
+}
+func TestLinksAndReadOnlyHealth(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"Unraid/硬件.md": "---\nid: server\n---\n# 硬件\n## 内存\n[[软件]]",
+		"Unraid/软件.md": "[[硬件#内存|配置]] ![[硬件]] [主机](硬件.md) [[软件]] ![[pic.png]]\n\n" + "\"`[[代码]]`\"" + "\n\n~~~md\n[[演示]]\n~~~",
+		"其他/硬件.md":     "无",
+		"总览.md":        "[[硬件]] [软件](Unraid/%E8%BD%AF%E4%BB%B6.md) [机器](/wiki/p/server) [旧链接](https://www.notion.so/server?token=secret) [[不存在]] ![[404.jpg]] [[草稿]]",
+		"草稿.md":        "---\ndraft: true\n---\n[[软件]]",
+		"异常.md":        "---\ntitle: [\n---\n[[软件]]",
+		"重复1.md":       "---\nid: dup\nslug: same\n---\n[官网](https://example.com)",
+		"重复2.md":       "---\nid: dup\nslug: same\n---\n无",
+		"pic.png":      "sample", "unused.png": "sample",
+	}
+	for k, body := range files {
+		f := filepath.Join(dir, k)
+		if err := os.MkdirAll(filepath.Dir(f), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := &Wiki{root: dir}
+	if err := w.scan(); err != nil {
+		t.Fatal(err)
+	}
+	x := w.current.Load()
+	for k, want := range map[string]string{"Unraid/硬件.md": "Unraid/软件.md", "Unraid/软件.md": "Unraid/硬件.md", "总览.md": "Unraid/软件.md,Unraid/硬件.md"} {
+		if got := strings.Join(x.notes[k].Links, ","); got != want {
+			t.Errorf("%s: %q", k, got)
+		}
+	}
+	var report strings.Builder
+	x.report(&report)
+	for _, want := range []string{"同名目标不明确", "Notion 待迁移", "不存在", "图片缺失", "unused.png", "YAML 无效", "永久 ID 重复", "自定义地址重复", "孤立笔记"} {
+		if !strings.Contains(report.String(), want) {
+			t.Errorf("missing %s: %s", want, report.String())
+		}
+	}
+	for _, bad := range []string{"代码", "演示", "小节需核对", "pic.png", "secret", "官网"} {
+		if strings.Contains(report.String(), bad) {
+			t.Errorf("unexpected %s: %s", bad, report.String())
+		}
+	}
+	rr := httptest.NewRecorder()
+	w.ServeHTTP(rr, httptest.NewRequest("GET", "/api/index", nil))
+	for _, private := range []string{"草稿.md", "异常.md", "notion.so", "findings"} {
+		if strings.Contains(rr.Body.String(), private) {
+			t.Fatal("private report exposed", private)
+		}
+	}
+	for k, body := range files {
+		data, err := os.ReadFile(filepath.Join(dir, k))
+		if err != nil || string(data) != body {
+			t.Fatal("file changed", k)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Unraid/硬件.md"), []byte("不再引用"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.scan(); err != nil {
+		t.Fatal(err)
+	}
+	y := w.current.Load()
+	if len(y.notes["Unraid/硬件.md"].Links) != 0 || len(x.notes["Unraid/硬件.md"].Links) != 1 || !y.invalid["异常.md"] {
+		t.Fatal("snapshot or refresh")
+	}
+}
