@@ -91,7 +91,17 @@ blockquote p{margin:3px 0;font-size:15px}.missing{color:var(--muted);border-bott
 code{font:14px/1.7 Consolas,monospace;background:var(--paper);padding:2px 5px;border-radius:5px;border:1px solid var(--line)}
 pre{position:relative;overflow:auto;background:#202121;color:#eee;padding:20px;border-radius:12px}pre code{color:inherit;background:none;padding:0;border:none}pre button{position:absolute;right:8px;top:8px;font-size:12px}pre button:hover{background:#333}
 .hljs-string,.hljs-attr{color:#9de3cb}.hljs-keyword,.hljs-built_in{color:#ffb18b}.hljs-comment{color:#a3a7bc}
-table{display:block;overflow:auto;border-collapse:collapse}th,td{border:1px solid var(--line);padding:8px 14px}th{background:var(--paper)}
+article .table-scroll{margin:18px 0;overflow-x:auto;border:1px solid var(--line);border-radius:10px}
+article .table-scroll:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+article table{width:100%;border-spacing:0;font-size:15px;line-height:1.65;font-variant-numeric:tabular-nums}
+article :is(th,td){min-width:6.25em;padding:11px 16px;vertical-align:middle;overflow-wrap:anywhere}
+article th{background:var(--paper);text-align:left;font-weight:600;text-wrap:balance}
+article td{border-top:1px solid var(--line)}
+article tr>:is(th,td)+:is(th,td){border-left:1px solid var(--line)}
+@media(hover:hover){article tbody tr:hover{background:var(--paper)}}
+@media(max-width:760px){
+ article :is(th,td){min-width:5.7em;padding:9px 11px}
+}
 aside{padding-top:50px}aside a{display:block;border-left:1px solid var(--line);padding:5px 14px;color:var(--muted);font-size:13px}aside .indent{padding-left:29px}aside a.active,aside a:hover{color:var(--ink);border-color:var(--accent)}
 .pager{gap:14px;margin-top:45px}.pager a{border:1px solid var(--line);padding:14px 18px;border-radius:12px;width:49%}.pager a:hover{background:var(--paper)}.next{margin-left:auto;text-align:right}
 small{display:block;color:var(--muted)}

@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -563,5 +565,87 @@ func TestLinksAndReadOnlyHealth(t *testing.T) {
 	y := w.current.Load()
 	if len(y.notes["Unraid/硬件.md"].Links) != 0 || len(x.notes["Unraid/硬件.md"].Links) != 1 || !y.invalid["异常.md"] {
 		t.Fatal("snapshot or refresh")
+	}
+}
+
+func TestSiteConfigContract(t *testing.T) {
+	w := Wiki{root: t.TempDir()}
+	save := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(w.root, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("a.md", "---\ncustom: keep\nid: stable\n---\n# A\n[[b]]")
+	save("b.md", "[[a]]")
+	load := func(config string) *Index {
+		t.Helper()
+		save(".obsiwiki.yaml", config)
+		if err := w.scan(); err != nil {
+			t.Fatal(err)
+		}
+		idx := w.current.Load()
+		if err := idx.checkConfig(w.root); err != nil {
+			t.Fatal(err)
+		}
+		return idx
+	}
+	first := load("banner:\n  label: Old\n  links: [{name: A, url: /wiki/a}]\n")
+	if len(first.findings) != 0 || len(first.Banner.Links) != 1 {
+		t.Fatal(first.findings)
+	}
+	for _, bad := range []string{"routing: [", "routing: {mode: invalid}", "routing: {separator: '/'}", "nav: 3", "sort: name\nsort: date_desc"} {
+		save(".obsiwiki.yaml", bad)
+		if w.scan() == nil || w.current.Load() != first {
+			t.Fatal("bad config replaced valid index", bad)
+		}
+	}
+	next := load("sort: name\nnav: [a.md]\nrouting: {mode: original, redirect: false}\nroutes: {a.md: docs/a}\naliases: {old/a: a.md}\nhome: {recent: {enabled: false, limit: 3}}\nbanner: {title: New, items: [{label: A, url: /wiki/docs/a}]}")
+	if len(next.findings) != 0 || next.Site != "New" || next.Redirect || next.Aliases["old/a"] != "a.md" || next.notes["a.md"].Route != "/wiki/docs/a" || next.notes["a.md"].Permalink != "/wiki/p/stable" {
+		t.Fatal("configuration contract", next.findings)
+	}
+	typo := load("sort: descc\nhome: {recent: {limit: -1, enabld: true}}\nroutes: {missing.md: lost}\naliases: {old: gone.md}\nfolders: {docs: 'Bad Path'}\n---\nnav: []")
+	var report strings.Builder
+	typo.report(&report)
+	for _, field := range []string{"descc", "enabld", "home.recent.limit", "missing.md", "gone.md", "Bad Path", "额外文档"} {
+		if !strings.Contains(report.String(), field) {
+			t.Fatal(field, report.String())
+		}
+	}
+}
+
+func TestConcurrentReadersDuringRefresh(t *testing.T) {
+	w := Wiki{root: t.TempDir()}
+	update := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(w.root, "a.md"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.scan(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	update("# Alpha\nfirst")
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for _, url := range []string{"/api/index", "/api/search?q=Alpha", "/api/note?note=a.md", "/api/version"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for i := 0; i < 100; i++ {
+				rr := httptest.NewRecorder()
+				w.ServeHTTP(rr, httptest.NewRequest("GET", url, nil))
+				if rr.Code != 200 || !json.Valid(rr.Body.Bytes()) {
+					t.Errorf("partial response for %s", url)
+					return
+				}
+			}
+		}()
+	}
+	close(start)
+	defer wg.Wait()
+	for i := 1; i <= 20; i++ {
+		update("# Alpha\n[[a]] " + strings.Repeat("x", i))
 	}
 }

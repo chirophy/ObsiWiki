@@ -53,6 +53,15 @@ test('GitHub 图片表情仅使用打包的本地图标',async()=>{
  }
 })
 
+test('表格独立滚动，保留 Markdown 列对齐和表格后的正文',async()=>{
+ const src='|设备|位置|数量|\n|:---|:---:|---:|\n|NAS|书房|2|\n\n正文'
+ const {html}=await renderNote({list:[{key:'a.md'}],images:[]},'a.md',()=>src)
+ assert.match(html,/class="table-scroll"[^>]*><table>/)
+ assert.match(html,/<th style="text-align:center">位置<\/th>/)
+ assert.match(html,/<td style="text-align:right">2<\/td>/)
+ assert.match(html,/<\/table><\/div>\s*<p>正文<\/p>/)
+})
+
 test('本地图片支持库内路径、相对路径和唯一文件名',async()=>{
  const img='附件/设备 图.png'
  const key='目录/示例.md'

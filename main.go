@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"gopkg.in/yaml.v3"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -172,6 +173,54 @@ type navigation struct {
 	Nav     []string          `yaml:"nav"`
 	Routes  map[string]string `yaml:"routes"`
 	Aliases map[string]string `yaml:"aliases"`
+}
+
+// Preserve the permissive site loader for existing vaults. Report typos only
+// in the local check command, never in the public index or note front matter.
+func (x *Index) checkConfig(root string) error {
+	const file = ".obsiwiki.yaml"
+	if _, ok := x.files[file]; !ok {
+		return nil
+	}
+	f, err := os.Open(filepath.Join(root, file))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	dec := yaml.NewDecoder(f)
+	dec.KnownFields(true)
+	var config navigation
+	if err := dec.Decode(&config); err != nil && err != io.EOF {
+		x.warn("配置字段需核对", file, err.Error())
+	}
+	var extra yaml.Node
+	if err := dec.Decode(&extra); err != io.EOF {
+		x.warn("配置包含额外文档或格式错误", file, "仅使用第一个 YAML 文档")
+	}
+	switch x.config.Sort {
+	case "", "name", "date_asc", "date_desc":
+	default:
+		x.warn("排序方式需核对", file, x.config.Sort)
+	}
+	if x.config.Home.Recent.Limit < 0 {
+		x.warn("最近笔记数量不能为负数", file, "home.recent.limit")
+	}
+	for k, v := range x.config.Folders {
+		if !englishPath.MatchString(v) {
+			x.warn("目录地址格式异常", k, v)
+		}
+	}
+	for k, v := range x.config.Routes {
+		if x.notes[k] == nil || cleanRoute(v) == "" {
+			x.warn("笔记地址配置需核对", k, v)
+		}
+	}
+	for k, v := range x.config.Aliases {
+		if x.notes[v] == nil || cleanRoute(k) != k || k == "" {
+			x.warn("旧地址映射需核对", k, v)
+		}
+	}
+	return nil
 }
 
 func parseDate(s string) int64 {
@@ -547,7 +596,11 @@ func main() {
 		log.Fatal(err)
 	}
 	if len(os.Args) == 2 && os.Args[1] == "check" {
-		w.current.Load().report(os.Stdout)
+		x := w.current.Load()
+		if err := x.checkConfig(dir); err != nil {
+			log.Fatal(err)
+		}
+		x.report(os.Stdout)
 		return
 	}
 	if len(os.Args) > 1 {

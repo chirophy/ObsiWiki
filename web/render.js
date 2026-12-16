@@ -8,6 +8,9 @@ import math from '@vscode/markdown-it-katex'
 const md = new MarkdownIt({html:false,linkify:true,highlight:(code,lang)=>
   hljs.getLanguage(lang) ? hljs.highlight(code,{language:lang}).value : ''})
 md.use(math.default || math,{throwOnError:false,trust:false})
+// Keep native table layout. Only the wrapper scrolls when columns need more room.
+md.renderer.rules.table_open=()=>'<div class="table-scroll" tabindex="0" role="region" aria-label="表格"><table>\n'
+md.renderer.rules.table_close=()=>'</table></div>\n'
 // Older Unicode aliases and GitHub image-only reactions.
 const legacyEmoji={
   person_with_pouting_face:'🙎',person_frowning:'🙍',person_with_blond_hair:'👱',
