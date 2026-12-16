@@ -223,8 +223,9 @@ function loadImage(event){
 }
 </script>
 <template>
-<header><div class="top" :class="{wide:wiki}">
+<header><div class="top">
 <button class="hamb" v-if="wiki" aria-label="展开导航" @click="menu=!menu"><Menu/></button>
+<a v-else class="hamb" href="/wiki" aria-label="进入知识库"><BookOpen/></a>
 <a class="brand" href="/"><svg viewBox="0 0 30 30" class="logo" aria-hidden="true"><circle v-for="p in 9" :key="p" :cx="5+(p-1)%3*10" :cy="5+Math.floor((p-1)/3)*10" :r="p===3?4.6:3.65" :fill="p===3?'#ff5926':'currentColor'"/></svg><span>{{index.site}}</span></a>
 <div class="navlinks"><a href="/" :class="{on:!wiki}">首页</a><a href="/wiki" :class="{on:wiki}">知识库</a></div>
 <template v-for="(item,j) in entries" :key="j">

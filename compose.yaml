@@ -1,7 +1,7 @@
 services:
   obsiwiki:
     build: .
-    image: obsiwiki:0.7.1
+    image: obsiwiki:0.7.2
     ports:
       - "127.0.0.1:${WIKI_PORT:-8138}:8138"
     volumes:

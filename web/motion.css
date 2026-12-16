@@ -34,7 +34,9 @@ html[data-move] header{view-transition-name:masthead}
 ::view-transition-new(reading),::view-transition-new(contents),::view-transition-new(section){
  animation:slide .24s cubic-bezier(.2,.75,.2,1) both;mix-blend-mode:normal
 }
+::view-transition-old(section){animation-name:lift}
 ::view-transition-new(section){animation-name:rise}
+@keyframes lift{to{opacity:0;translate:0 -6px}}
 @keyframes leave{to{opacity:0;translate:calc(-.5 * var(--shift)) 0}}
 @keyframes slide{from{translate:var(--shift) 0}}
 @keyframes rise{from{translate:0 10px}}
