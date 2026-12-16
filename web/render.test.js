@@ -52,3 +52,11 @@ test('GitHub 图片表情仅使用打包的本地图标',async()=>{
   assert.equal(readFileSync(new URL('../public'+path,import.meta.url)).toString('ascii',1,4),'PNG')
  }
 })
+
+test('本地图片支持库内路径、相对路径和唯一文件名',async()=>{
+ const img='附件/设备 图.png'
+ const key='目录/示例.md'
+ const p=await renderNote({list:[{key}],images:[img]},key,()=>'![[附件/设备 图.png|320]]\n\n![示例](../附件/设备%20图.png)\n\n![[设备 图.png]]')
+ assert.equal(p.html.split('/asset?file='+encodeURIComponent(img)).length,4)
+ assert.match(p.html,/width="320"/)
+})

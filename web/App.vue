@@ -1,15 +1,17 @@
 <script setup>
 import {computed,ref,shallowRef,onMounted,nextTick,watch} from 'vue'
-import {Link2,ArrowRight,ArrowUpRight,ArrowLeft,Search,Sun,Moon,Menu,List,BookOpen,FileText,Monitor,Network,Container,HardDrive,Code,Bookmark,PenLine,Layers,Folder,ChevronRight,X} from '@lucide/vue'
+import {Link2,ArrowRight,ArrowUpRight,ArrowLeft,Search,Sun,Moon,Menu,List,BookOpen,FileText,Monitor,Network,Container,HardDrive,Code,Bookmark,PenLine,Layers,Folder,ChevronRight} from '@lucide/vue'
 import {bannerItems,canonicalRoute,catalog,sections,recentNotes,routeOf,localLink,pageLoader,resolveRoute} from './navigation.js'
 import Landscape from './Landscape.vue'
+import SearchDialog from './SearchDialog.vue'
+import Lightbox from './Lightbox.vue'
 import Tree from './Tree.vue'
 const route=shallowRef(routeOf(location.href))
 const wiki=computed(()=>route.value.wiki)
 const pending=ref(false)
 const index=shallowRef({site:'ObsiWiki',list:[],images:[]})
 const page=shallowRef(),dark=ref(document.documentElement.classList.contains('dark')),menu=ref(false),failed=ref(false)
-const dialog=ref(),input=ref(),query=ref(''),results=ref([]),active=ref(''),article=ref()
+const dialog=ref(),viewer=ref(),active=ref(''),article=ref()
 const key=computed(()=>resolveRoute(index.value,route.value))
 const pos=computed(()=>index.value.list.findIndex(d=>d.key===key.value))
 const current=computed(()=>index.value.list[pos.value])
@@ -63,16 +65,7 @@ watch(dark,v=>{
  try{localStorage.theme=v?'dark':'light'}catch{}
 })
 const get=async url=>{const r=await fetch(url);if(!r.ok)throw Error(r.status);return r.json()}
-let searchId=0
-async function search(){
- const id=++searchId
- try{
- const hits=query.value.trim()?await get('/api/search?q='+encodeURIComponent(query.value)):[]
- if(id===searchId)results.value=hits
- }catch{results.value=[]}
-}
-watch(query,search)
-function open(){dialog.value.showModal();input.value.select();search()}
+function open(){if(!document.querySelector('.viewer[open]'))dialog.value.open()}
 function highlight(){
 
  active.value=(toc.value.filter(h=>document.getElementById(h.id)?.getBoundingClientRect().top<140).pop()||toc.value[0])?.id
@@ -105,7 +98,7 @@ async function navigate(href,mode='push',y){
  const moving=mode==='push'||mode==='pop'
  retry=null;pending.value=true;failed.value=false
  transition?.skipTransition()
- if(moving){dialog.value.close();menu.value=false;closeLinks()}
+ if(moving){dialog.value.close();viewer.value.close();menu.value=false;closeLinks()}
  try{
   const x=mode==='refresh'||!index.value.version||failedIndex?await get('/api/index'):index.value
   if(token!==serial)return
@@ -127,6 +120,7 @@ async function navigate(href,mode='push',y){
    document.title=title?title+' · '+x.site:x.site
    await nextTick()
    addCopyButtons()
+   article.value?.querySelectorAll('img').forEach(prepareImage)
    if(mode!=='refresh'){
     position(u,y,moving&&!changed&&mode==='push')
     if(changed){
@@ -138,7 +132,7 @@ async function navigate(href,mode='push',y){
      document.querySelector('main')?.focus({preventScroll:true})
     }
    }
-   highlight();if(dialog.value.open)search()
+   highlight();dialog.value.refresh()
   }
   if(moving&&changed&&!reduced.matches){
    const el=document.documentElement
@@ -204,12 +198,21 @@ onMounted(()=>{
   }
  })
 })
-function firstHit(event){
- if(event.isComposing)return
- event.preventDefault()
- if(results.value.length)navigate(url(results.value[0].key))
+function prepareImage(img){
+ if(img.closest('a')||img.classList.contains('emoji')||img.getAttribute('src')==='#missing')return
+ img.tabIndex=0
+ img.setAttribute('role','button')
+ img.setAttribute('aria-label','预览图片 '+img.alt)
+ img.classList.add('previewable')
+}
+function previewKey(e){
+ if(e.target.matches('img.previewable')&&['Enter',' '].includes(e.key)){
+  e.preventDefault()
+  viewer.value.open(e.target)
+ }
 }
 function loadImage(event){
+ if(event.target.matches("img.previewable"))return viewer.value.open(event.target)
  const b=event.target.closest('button.remote-image')
  if(!b||b.disabled)return
  const image=new Image()
@@ -217,7 +220,7 @@ function loadImage(event){
  image.alt=b.dataset.alt
  b.disabled=true
  b.textContent='加载中…'
- image.onload=()=>b.replaceWith(image)
+ image.onload=()=>{b.replaceWith(image);prepareImage(image)}
  image.onerror=()=>{b.textContent='图片加载失败，点击重试';b.disabled=false}
  image.src=b.dataset.src
 }
@@ -227,7 +230,7 @@ function loadImage(event){
 <button class="hamb" v-if="wiki" aria-label="展开导航" @click="menu=!menu"><Menu/></button>
 <a v-else class="hamb" href="/wiki" aria-label="进入知识库"><BookOpen/></a>
 <a class="brand" href="/"><svg viewBox="0 0 30 30" class="logo" aria-hidden="true"><circle v-for="p in 9" :key="p" :cx="5+(p-1)%3*10" :cy="5+Math.floor((p-1)/3)*10" :r="p===3?4.6:3.65" :fill="p===3?'#ff5926':'currentColor'"/></svg><span>{{index.site}}</span></a>
-<div class="navlinks"><a href="/" :class="{on:!wiki}">首页</a><a href="/wiki" :class="{on:wiki}">知识库</a></div>
+<div class="navlinks"><span class="indicator" :class="{inside:wiki}" aria-hidden="true"></span><a href="/" :class="{on:!wiki}">首页</a><a href="/wiki" :class="{on:wiki}">知识库</a></div>
 <template v-for="(item,j) in entries" :key="j">
 <a v-if="item.url" class="direct" :href="item.url" :target="item.external?'_blank':undefined" rel="noopener noreferrer" :title="item.name"><span>{{item.name}}</span><ArrowUpRight v-if="item.external"/></a>
 <details v-else class="shortcuts" @focusout="!$event.currentTarget.contains($event.relatedTarget)&&closeLinks()">
@@ -291,14 +294,13 @@ function loadImage(event){
 </section>
 <template v-else>
 <h1>{{current?.title||(index.version?(overview?'分类已移动或暂无公开笔记':index.list.length?'笔记已移动或未发布':'暂无公开笔记'):'正在加载…')}}</h1>
-<article ref="article" @click="loadImage" v-html="page?.html"></article>
+<article ref="article" @click="loadImage" @keydown="previewKey" v-html="page?.html"></article>
 <div class="pager" v-if="pos>=0"><template v-for="dir in [-1,1]"><a v-if="index.list[pos+dir]" :class="{next:dir>0}" :href="url(index.list[pos+dir].key)"><small>{{dir<0?'← 上一篇':'下一篇 →'}}</small>{{index.list[pos+dir].title}}</a></template></div>
 </template>
 </main>
 <aside v-if="toc.length"><div class="label"><List/>本页目录</div>
 <a v-for="h in toc" :class="{indent:h.level>2,active:h.id===active}" :href="'#'+encodeURIComponent(h.id)">{{h.title}}</a></aside>
 </div>
-<dialog ref="dialog" @click.self="dialog.close()"><div class="bar"><Search/><input ref="input" v-model="query" placeholder="搜索标题、路径和正文" @keydown.enter="firstHit"><button aria-label="关闭" @click="dialog.close()"><X/></button></div>
-<div class="hits"><p v-if="!query">输入关键词，多个词用空格分隔</p><p v-else-if="!results.length">没有匹配的笔记</p>
-<a v-for="d in results" :href="url(d.key)"><strong>{{d.title}}</strong><small>{{d.key}}</small>{{d.snippet}}</a></div></dialog>
+<SearchDialog ref="dialog" :url="url" @choose="navigate"/>
+<Lightbox ref="viewer"/>
 </template>

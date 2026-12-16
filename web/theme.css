@@ -31,9 +31,12 @@ header{position:sticky;z-index:10;top:0;background:var(--bg);border-bottom:1px s
 .shortcuts a:hover,.shortcuts a:focus-visible{background:var(--paper);color:var(--accent)}
 @media(max-width:900px){.shortcuts summary>svg:first-child{display:block}.shortcuts span,.shortcuts .arrow{display:none}}
 @media(max-width:760px){.shortcuts{margin-left:auto}.shortcuts+.search{margin-left:0}.shortcuts>div{left:auto;right:0;max-width:calc(100vw - 130px)}}
-.navlinks{margin-left:38px;gap:30px;font-size:14px;color:var(--muted)}
+.navlinks{position:relative;margin-left:38px;gap:30px;font-size:14px;color:var(--muted)}
 .navlinks a{position:relative}.navlinks a:hover,.navlinks .on{color:var(--ink);font-weight:600}
-.on:after{content:"";position:absolute;height:2px;background:var(--ink);bottom:-24px;left:0;right:0}
+.indicator{position:absolute;height:2px;background:var(--ink);bottom:-24px;left:0;width:2em;transition:left .22s,width .22s}
+.indicator.inside{left:calc(2em + 30px);width:3em}
+article img.previewable{cursor:zoom-in}
+html:has(dialog[open]){overflow:hidden}
 .search{margin-left:auto;color:var(--muted);border:1px solid var(--line);background:var(--paper);padding:6px 10px;font-size:13px;width:230px;gap:9px}
 .search:hover{border-color:var(--muted)}kbd{margin-left:auto;font:12px system-ui;padding:2px 5px;border-radius:5px;background:var(--bg);border:1px solid var(--line)}
 .theme svg{width:19px;height:19px}.hamb,.shade{display:none}

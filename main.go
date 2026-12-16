@@ -23,18 +23,19 @@ import (
 var static embed.FS
 
 type Note struct {
-	id        string
-	Permalink string `json:"permalink,omitempty"`
-	Key       string `json:"key"`
-	Title     string `json:"title"`
-	Body      string `json:"-"`
-	Order     *int   `json:"-"`
-	Route     string `json:"route"`
-	Legacy    string `json:"legacy,omitempty"`
-	Recent    int64  `json:"recent"`
-	slug      string
-	date      int64
-	text      string
+	id                                          string
+	Permalink                                   string `json:"permalink,omitempty"`
+	Key                                         string `json:"key"`
+	Title                                       string `json:"title"`
+	Body                                        string `json:"-"`
+	Order                                       *int   `json:"-"`
+	Route                                       string `json:"route"`
+	Legacy                                      string `json:"legacy,omitempty"`
+	Recent                                      int64  `json:"recent"`
+	slug                                        string
+	date                                        int64
+	text                                        string
+	searchTitle, searchPath, spelling, initials string
 }
 type Stamp struct{ Size, Time int64 }
 type Index struct {
@@ -117,7 +118,13 @@ func parseNote(key string, raw []byte) *Note {
 	if recent == 0 {
 		recent = date
 	}
-	return &Note{id: meta.ID.Value, Key: key, Title: title, Body: body, Order: meta.Order, slug: meta.Slug, date: date, Recent: recent, text: strings.ToLower(key + " " + title + " " + body)}
+	full, short := searchSpelling(title)
+	return &Note{
+		id: meta.ID.Value, Key: key, Title: title, Body: body, Order: meta.Order,
+		slug: meta.Slug, date: date, Recent: recent,
+		searchTitle: strings.ToLower(title), searchPath: strings.ToLower(key),
+		spelling: full, initials: short, text: strings.ToLower(body),
+	}
 }
 
 type homeSettings struct {
@@ -335,28 +342,70 @@ func (w *Wiki) scan() error {
 	w.current.Store(idx)
 	return nil
 }
+
+// Reuse the routing dictionary without changing the published URL.
+func searchSpelling(title string) (string, string) {
+	var full, short strings.Builder
+	for _, ch := range strings.ToLower(title) {
+		if py := syllables[ch]; py != "" {
+			full.WriteString(py)
+			short.WriteByte(py[0])
+		} else if ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' {
+			full.WriteRune(ch)
+			short.WriteRune(ch)
+		}
+	}
+	return full.String(), short.String()
+}
+
 func (x *Index) search(q string) []map[string]string {
-	words := strings.Fields(strings.ToLower(q))
 	out := []map[string]string{}
-	if len(words) == 0 || len(q) > 500 {
+	if len(q) > 500 {
 		return out
 	}
-	for _, titles := range []bool{true, false} {
-	next:
-		for _, n := range x.List {
-			if strings.Contains(strings.ToLower(n.Title), words[0]) != titles {
-				continue
+	words := strings.Fields(strings.ToLower(q))
+	if len(words) == 0 {
+		return out
+	}
+	// Keep the existing catalog order within each rank, even after the first 60 matches.
+	exact := strings.Join(words, " ")
+	var ranks [5][]*Note
+next:
+	for _, n := range x.List {
+		rank := 0
+		for _, word := range words {
+			switch {
+			case strings.Contains(n.searchTitle, word):
+				rank = max(rank, 1)
+			case len(word) >= 2 && (strings.Contains(n.spelling, word) || strings.Contains(n.initials, word)):
+				rank = max(rank, 2)
+			case strings.Contains(n.searchPath, word):
+				rank = max(rank, 3)
+			case strings.Contains(n.text, word):
+				rank = 4
+			default:
+				continue next
 			}
+		}
+		if n.searchTitle == exact {
+			rank = 0
+		}
+		if len(ranks[rank]) < 60 {
+			ranks[rank] = append(ranks[rank], n)
+		}
+	}
+	for _, bucket := range ranks {
+		for _, n := range bucket {
+			body := strings.Join(strings.Fields(n.Body), " ")
+			lower := strings.ToLower(body)
+			start := 0
 			for _, word := range words {
-				if !strings.Contains(n.text, word) {
-					continue next
+				if prefix, _, ok := strings.Cut(lower, word); ok {
+					start = max(0, len([]rune(prefix))-18)
+					break
 				}
 			}
-			s := []rune(strings.Join(strings.Fields(n.Body), " "))
-			start := 0
-			if p, _, ok := strings.Cut(strings.ToLower(string(s)), words[0]); ok {
-				start = max(0, len([]rune(p))-18)
-			}
+			s := []rune(body)
 			out = append(out, map[string]string{"key": n.Key, "title": n.Title, "snippet": string(s[start:min(len(s), start+84)])})
 			if len(out) == 60 {
 				return out

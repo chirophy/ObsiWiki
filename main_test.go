@@ -470,3 +470,23 @@ func TestOriginalDefault(t *testing.T) {
 		}
 	}
 }
+
+func TestRankedSearch(t *testing.T) {
+	x := Index{}
+	for i := 0; i < 65; i++ {
+		x.List = append(x.List, parseNote("杂记.md", []byte("网络配置 家庭组网")))
+	}
+	x.List = append(x.List, parseNote("家庭组网/清单.md", []byte("清单")), parseNote("家庭组网.md", []byte("网络配置")))
+	for _, q := range []string{"家庭组网", "jiatingzuwang", "JTZW", "jtzW 网络配置"} {
+		hits := x.search(q)
+		if len(hits) == 0 || hits[0]["title"] != "家庭组网" {
+			t.Fatalf("%s: %v", q, hits)
+		}
+		if q == "家庭组网" && (len(hits) != 60 || hits[1]["title"] != "清单") {
+			t.Fatal("path rank or cap")
+		}
+	}
+	if len(x.search("jtzw 未命中")) != 0 {
+		t.Fatal("all terms required")
+	}
+}

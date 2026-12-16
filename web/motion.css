@@ -12,9 +12,27 @@ body,header,nav,.cards a,.search,dialog,blockquote,.primary,.brand,.theme,.pager
 .primary:hover svg{transform:translateX(4px)}
 .cards a:hover svg:last-child{transform:translate(2px,-2px)}
 .pager a:hover{transform:translateY(-2px)}
-.intro,.cards a,nav.show,dialog[open]{animation:arrive .26s ease-out}
+.intro,.cards a,nav.show{animation:arrive .26s ease-out}
 .cards a:nth-child(2){animation-duration:.34s}
 .cards a:nth-child(3){animation-duration:.42s}
+@supports (interpolate-size:allow-keywords) and selector(details::details-content){
+ nav details{interpolate-size:allow-keywords}
+ nav details::details-content{block-size:0;overflow:clip;opacity:0}
+ nav details[open]::details-content{block-size:auto;opacity:1}
+ @media(prefers-reduced-motion:no-preference){
+  html:not([data-move]) nav details::details-content{transition:block-size .2s,opacity .18s,content-visibility .2s allow-discrete}
+ }
+}
+@supports (top:anchor(top)) and (height:anchor-size(height)){
+ aside a.active{anchor-name:--current-heading;border-color:var(--line)}
+ aside:has(.active)::after{content:"";position:absolute;position-anchor:--current-heading;left:anchor(left);top:anchor(top);height:anchor-size(height);width:2px;background:var(--accent);transition:top .2s,height .2s}
+}
+dialog[open]{animation:appear .18s ease-out}
+@keyframes appear{from{opacity:0;scale:.98}}
+html[data-move] .indicator{view-transition-name:nav-indicator;transition:none}
+::view-transition-group(nav-indicator){z-index:11}
+::view-transition-old(nav-indicator){display:none}
+::view-transition-new(nav-indicator){animation:none}
 @keyframes arrive{from{opacity:.68;translate:0 8px}}
 
 /* During article navigation, capture the article and TOC only. */
