@@ -1,0 +1,16 @@
+@import "katex/dist/katex.min.css";
+@import "./theme.css";
+@import "./motion.css";
+.notion-aside{margin:20px 0;padding:15px 20px;background:var(--paper);border:1px solid var(--line);border-radius:12px}
+.notion-aside>:first-child{margin-top:0}.notion-aside>:last-child{margin-bottom:0}
+li.task{list-style:none;margin-left:-20px}li.task input{accent-color:var(--accent);vertical-align:middle}
+button.remote-image{display:inline-flex;font-size:14px;border:1px solid var(--line);color:var(--muted);padding:8px 14px;overflow-wrap:anywhere}
+
+article .emoji{font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;font-weight:400;font-style:normal}
+article :is(td,th) .emoji{font-size:1.35em;vertical-align:middle;line-height:1.2}
+
+article img.emoji{display:inline-block;width:1.15em;height:1.15em;vertical-align:-.2em;border-radius:0;object-fit:contain}
+article :is(td,th) img.emoji{vertical-align:middle}
+
+.crumb .permalink{margin-left:auto;padding:4px 6px;gap:5px;font-size:12px;color:var(--muted)}
+.crumb .permalink:hover{color:var(--accent)}

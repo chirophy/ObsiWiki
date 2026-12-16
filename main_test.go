@@ -1,0 +1,472 @@
+package main
+
+import (
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestBanner(t *testing.T) {
+	t.Setenv("SITE_TITLE", "Default")
+	w := Wiki{root: t.TempDir()}
+	file := filepath.Join(w.root, ".obsiwiki.yaml")
+	for _, title := range []string{"Notes", ""} {
+		data := "banner:\n  title: " + title + "\n  label: Tools\n  links: [{name: Docs, url: /wiki/docs}]"
+		if err := os.WriteFile(file, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.scan(); err != nil {
+			t.Fatal(err)
+		}
+		idx := w.current.Load()
+		if title == "" {
+			title = "Default"
+		}
+		b := idx.Banner
+		if idx.Site != title || b.Label != "Tools" || len(b.Links) != 1 || b.Links[0].URL != "/wiki/docs" {
+			t.Fatal(idx.Site, b)
+		}
+	}
+}
+
+func TestBannerItems(t *testing.T) {
+	w := Wiki{root: t.TempDir()}
+	data := "banner:\n  label: Single\n  url: /wiki/one\n  items:\n    - {label: Docs, url: /wiki/docs}\n    - {label: Tools, links: [{name: Two, url: /wiki/two}]}"
+	if err := os.WriteFile(filepath.Join(w.root, ".obsiwiki.yaml"), []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.scan(); err != nil {
+		t.Fatal(err)
+	}
+	b := w.current.Load().Banner
+	if b.URL != "/wiki/one" || len(b.Items) != 2 || b.Items[0].URL != "/wiki/docs" || len(b.Items[1].Links) != 1 {
+		t.Fatal(b)
+	}
+}
+
+func TestMovedNotes(t *testing.T) {
+	w := Wiki{root: t.TempDir()}
+	for file, body := range map[string]string{
+		"new.md": "new", "other.md": "other", "draft.md": "---\ndraft: true\n---\nprivate",
+		".obsiwiki.yaml": "aliases: {old/doc: new.md, other: new.md, private: draft.md, deleted: missing.md}",
+	} {
+		if err := os.WriteFile(filepath.Join(w.root, file), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.scan(); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.current.Load().Aliases) != 1 {
+		t.Fatal(w.current.Load().Aliases)
+	}
+	for uri, code := range map[string]int{"/wiki/old/doc?x=1": 302, "/?note=old/doc.md&x=1": 302, "/wiki/other": 200, "/wiki/private": 404, "/wiki/deleted": 404} {
+		r := httptest.NewRecorder()
+		w.ServeHTTP(r, httptest.NewRequest("GET", uri, nil))
+		if r.Code != code || code == 302 && r.Header().Get("Location") != "/wiki/new?x=1" {
+			t.Fatal(uri, r.Code, r.Header())
+		}
+	}
+}
+
+func TestFolderSlugs(t *testing.T) {
+	w := Wiki{root: t.TempDir()}
+	add := func(k, s string) {
+		f := filepath.Join(w.root, k)
+		if err := os.MkdirAll(filepath.Dir(f), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte("---\nslug: "+s+"\n---\nx"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scan := func() *Index {
+		if err := w.scan(); err != nil {
+			t.Fatal(err)
+		}
+		return w.current.Load()
+	}
+	add("Linux/Gitea.md", "gitea-number")
+	add("NAS/笔记/标题.md", "intro")
+	add("Linux/工具.md", "tools/git")
+	add("Linux/根.md", "/root-page")
+	x := scan()
+	for k, expected := range map[string]string{
+		"Linux/Gitea.md": "/wiki/Linux/gitea-number", "NAS/笔记/标题.md": wikiURL("NAS/笔记/intro"),
+		"Linux/工具.md": "/wiki/tools/git", "Linux/根.md": "/wiki/root-page",
+	} {
+		if x.notes[k].Route != expected {
+			t.Fatal(k, x.notes[k].Route)
+		}
+	}
+	check := func(uri string, code int, to string) {
+		r := httptest.NewRecorder()
+		w.ServeHTTP(r, httptest.NewRequest("GET", uri, nil))
+		if r.Code != code || r.Header().Get("Location") != to {
+			t.Fatal(uri, r.Code, r.Header())
+		}
+	}
+	check("/wiki/gitea-number?from=bookmark", 302, "/wiki/Linux/gitea-number?from=bookmark")
+	check("/wiki/Linux/gitea-number", 200, "")
+	check("/wiki/Linux/Gitea", 302, "/wiki/Linux/gitea-number")
+	add("MacOS/Gitea.md", "gitea-number")
+	x = scan()
+	check("/wiki/gitea-number", 404, "")
+	check("/wiki/MacOS/gitea-number", 200, "")
+	if x.notes["Linux/Gitea.md"].Legacy != "" {
+		t.Fatal("ambiguous legacy route")
+	}
+	add("intro.md", "intro")
+	x = scan()
+	if x.notes["NAS/笔记/标题.md"].Legacy != "" {
+		t.Fatal("legacy shadows root")
+	}
+	check("/wiki/intro", 200, "")
+	if err := os.WriteFile(filepath.Join(w.root, ".obsiwiki.yaml"), []byte("routes: {Linux/Gitea.md: custom}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if scan().notes["Linux/Gitea.md"].Route != "/wiki/custom" {
+		t.Fatal("explicit override")
+	}
+}
+
+func TestNavigation(t *testing.T) {
+	w := Wiki{root: t.TempDir()}
+	save := func(name, text string) {
+		if err := os.WriteFile(filepath.Join(w.root, name), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("alpha.md", "---\ndate: 2025/01/20\nslug: linux/git\n---\n# **示例**")
+	save("beta.md", "---\n时间: 2025/02/01 10:30\n---\nx")
+	save("z.md", "---\norder: 9\n---\nx")
+	save("none.md", "x")
+	scan := func(want string) *Index {
+		if e := w.scan(); e != nil {
+			t.Fatal(e)
+		}
+		idx := w.current.Load()
+		names := []string{}
+		for _, n := range idx.List {
+			names = append(names, n.Key)
+		}
+		if strings.Join(names, ",") != want {
+			t.Fatalf("order: %v", names)
+		}
+		return idx
+	}
+	first := scan("z.md,beta.md,alpha.md,none.md")
+	if n := first.notes["alpha.md"]; n.Title != "示例" || n.Route != "/wiki/linux/git" {
+		t.Fatal(n)
+	}
+	for _, addr := range []string{"/wiki/linux/git", "/wiki/linux/git/"} {
+		r := httptest.NewRecorder()
+		w.ServeHTTP(r, httptest.NewRequest("GET", addr, nil))
+		if r.Code != 200 {
+			t.Fatal(addr, r.Code)
+		}
+	}
+	save(".obsiwiki.yaml", "sort: date_asc\nnav: [none.md]\nroutes:\n  alpha.md: tools/alpha")
+	second := scan("none.md,z.md,alpha.md,beta.md")
+	if second.notes["alpha.md"].Route != "/wiki/tools/alpha" || first.notes["alpha.md"].Route != "/wiki/linux/git" {
+		t.Fatal("config refresh")
+	}
+	save(".obsiwiki.yaml", "routes: {alpha.md: demo, beta.md: demo, z.md: none}")
+	last := scan("z.md,beta.md,alpha.md,none.md")
+	for _, n := range last.List {
+		if n.Route != wikiURL(pathFor(n.Key)) {
+			t.Fatal("route collision", n.Route)
+		}
+	}
+}
+
+func TestChanges(t *testing.T) {
+	w := Wiki{root: t.TempDir()}
+	save := func(k, s string) {
+		if e := os.WriteFile(filepath.Join(w.root, k), []byte(s), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	scan := func() *Index {
+		if e := w.scan(); e != nil {
+			t.Fatal(e)
+		}
+		return w.current.Load()
+	}
+	save("A.md", "# 笔记\n家庭组网")
+	save("B.md", "---\ndraft: true\n---\n私有")
+	save("C.md", "---\npublish: false\n---\n秘密")
+	save(".hidden.md", "隐藏")
+	x := scan()
+	if len(x.List) != 1 || len(x.search("组网")) != 1 || x.Version != scan().Version {
+		t.Fatal(x.List)
+	}
+	save("A.md", "更新后的笔记")
+	if x = scan(); len(x.search("组网")) != 0 || len(x.search("更新")) != 1 {
+		t.Fatal("edit")
+	}
+	if e := os.Rename(filepath.Join(w.root, "A.md"), filepath.Join(w.root, "新.md")); e != nil {
+		t.Fatal(e)
+	}
+	if scan().List[0].Key != "新.md" {
+		t.Fatal("rename")
+	}
+	if e := os.Remove(filepath.Join(w.root, "新.md")); e != nil {
+		t.Fatal(e)
+	}
+	if len(scan().List) != 0 {
+		t.Fatal("delete")
+	}
+}
+func TestRoutes(t *testing.T) {
+	w := Wiki{root: "example"}
+	if e := w.scan(); e != nil {
+		t.Fatal(e)
+	}
+	for url, want := range map[string]string{"/": "id=\"app\"", "/wiki": "id=\"app\"", "/api/search?q=组网": "家庭组网", "/api/note?note=开始阅读.md": "ObsiWiki", "/api/index": "写作/排版指南.md", "/asset?file=../main.go": "404"} {
+		r := httptest.NewRecorder()
+		w.ServeHTTP(r, httptest.NewRequest("GET", url, nil))
+		if !strings.Contains(r.Body.String(), want) {
+			t.Error(url, r.Body.String())
+		}
+	}
+}
+
+func TestHomeSettingsAndDates(t *testing.T) {
+	w := Wiki{root: t.TempDir()}
+	for file, body := range map[string]string{
+		".obsiwiki.yaml": "home:\n  title: Notes\n  icons: {Docs: monitor}\n  recent: {enabled: false, limit: 3}",
+		"a.md":           "---\ndate: 2025-01-01\nupdated: 2026-01-01\n---\na",
+		"b.md":           "---\n时间: 2025-02-01\n---\nb",
+		"c.md":           "c",
+	} {
+		if err := os.WriteFile(filepath.Join(w.root, file), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.scan(); err != nil {
+		t.Fatal(err)
+	}
+	x := w.current.Load()
+	h := x.Home
+	if h.Title != "Notes" || h.Icons["Docs"] != "monitor" || h.Recent.Enabled == nil || *h.Recent.Enabled || h.Recent.Limit != 3 {
+		t.Fatal(h)
+	}
+	if x.List[0].Key != "b.md" || x.notes["a.md"].Recent != parseDate("2026-01-01") || x.notes["b.md"].Recent != parseDate("2025-02-01") || x.notes["c.md"].Recent != x.files["c.md"].Time/1e9 {
+		t.Fatal("recent date or navigation order")
+	}
+}
+
+func TestEnglishFolders(t *testing.T) {
+	w := Wiki{root: t.TempDir()}
+	if err := os.MkdirAll(filepath.Join(w.root, "系统", "工具"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for key, src := range map[string]string{
+		".obsiwiki.yaml": "folders:\n  系统: systems\n  系统/工具: systems/tools\n  草稿: drafts",
+		"系统/工具/安装.md":    "---\nslug: install\n---\n正文",
+	} {
+		if err := os.WriteFile(filepath.Join(w.root, key), []byte(src), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.scan(); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.current.Load().Folders) != 2 {
+		t.Fatal(w.current.Load().Folders)
+	}
+	for uri, to := range map[string]string{
+		"/wiki/systems": "", "/wiki/systems/tools": "", "/wiki/systems/tools/install": "",
+		"/wiki?folder=系统/工具&ref=1": "/wiki/systems/tools?ref=1",
+		"/wiki/系统/工具/安装":           "/wiki/systems/tools/install",
+		"/?note=系统/工具/安装.md":       "/wiki/systems/tools/install",
+	} {
+		r := httptest.NewRecorder()
+		w.ServeHTTP(r, httptest.NewRequest("GET", uri, nil))
+		if (to == "" && r.Code != 200) || (to != "" && (r.Code != 302 || r.Header().Get("Location") != to)) {
+			t.Fatal(uri, r.Code, r.Header())
+		}
+	}
+}
+
+func makeVault(t *testing.T, files map[string]string) *Wiki {
+	t.Helper()
+	w := &Wiki{root: t.TempDir()}
+	for k, v := range files {
+		f := filepath.Join(w.root, k)
+		if err := os.MkdirAll(filepath.Dir(f), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte(v), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.scan(); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+func TestPinyinRouting(t *testing.T) {
+	files := map[string]string{
+		".obsiwiki.yaml": "routing: {mode: pinyin}",
+		"技术笔记/Linux基础/Docker安装教程.md": "test",
+		"📚 学习笔记/🎉.md":                "test",
+		"文.md":                       "a", "闻.md": "b", "GitHub Actions.md": "c",
+	}
+	w := makeVault(t, files)
+	x := w.current.Load()
+	if x.notes["技术笔记/Linux基础/Docker安装教程.md"].Route != "/wiki/ji-shu-bi-ji/linux-ji-chu/docker-an-zhuang-jiao-cheng" || x.Folders["📚 学习笔记"] != "xue-xi-bi-ji" || x.notes["GitHub Actions.md"].Route != "/wiki/github-actions" {
+		t.Fatal(x.Folders, x.routes)
+	}
+	seen := map[string]bool{}
+	for _, n := range x.List {
+		if !englishPath.MatchString(strings.TrimPrefix(n.Route, "/wiki/")) || seen[n.Route] {
+			t.Fatal(n.Route)
+		}
+		seen[n.Route] = true
+		raw, err := os.ReadFile(filepath.Join(w.root, n.Key))
+		if err != nil || string(raw) != files[n.Key] {
+			t.Fatal(n.Key)
+		}
+	}
+	w2 := makeVault(t, files)
+	for _, n := range x.List {
+		if w2.current.Load().notes[n.Key].Route != n.Route {
+			t.Fatal("unstable", n.Key)
+		}
+	}
+}
+func TestManualAndPermanent(t *testing.T) {
+	for _, mode := range []string{"pinyin", "short", "original"} {
+		w := makeVault(t, map[string]string{
+			".obsiwiki.yaml": "routing: {mode: " + mode + "}\nfolders: {技术: tech}\nroutes: {技术/一.md: my/override}\n",
+			"技术/一.md":        "---\nslug: other/path\n---\n1",
+			"技术/二.md":        "---\nslug: My-Link\nid: stable_2\n---\n2",
+			"技术/三.md":        "---\nslug: custom/path\n---\n3",
+			"技术/四.md":        "---\nid: stable4\n---\n4",
+			"五.md":           "5",
+		})
+		x := w.current.Load()
+		for k, s := range map[string]string{"技术/一.md": "my/override", "技术/二.md": "tech/My-Link", "技术/三.md": "custom/path"} {
+			if x.notes[k].Route != "/wiki/"+s {
+				t.Fatal(mode, k, x.notes[k].Route)
+			}
+		}
+		if x.notes["技术/四.md"].Route != map[string]string{"pinyin": "/wiki/tech/si", "original": wikiURL("技术/四"), "short": "/wiki/p/stable4"}[mode] {
+			t.Fatal(mode, x.notes["技术/四.md"].Route)
+		}
+		if mode == "short" && !strings.HasPrefix(x.notes["五.md"].Route, "/wiki/p/") {
+			t.Fatal("short")
+		}
+		a := httptest.NewRecorder()
+		w.ServeHTTP(a, httptest.NewRequest("GET", "/wiki/p/stable_2?ref=1", nil))
+		if a.Code != 302 || a.Header().Get("Location") != "/wiki/tech/My-Link?ref=1" {
+			t.Fatal(mode, a.Header())
+		}
+	}
+}
+func TestAutoOptions(t *testing.T) {
+	w := makeVault(t, map[string]string{
+		".obsiwiki.yaml": "routing: {mode: pinyin, lowercase: false, separator: '_', redirect: false}\n",
+		"Linux 文档.md":    "---\nid: dup\n---\nx", "写作.md": "---\nid: dup\n---\ny",
+		"其他.md": "---\nslug: xie_zuo\n---\nz",
+	})
+	x := w.current.Load()
+	if x.notes["Linux 文档.md"].Route != "/wiki/Linux_wen_dang" || x.notes["写作.md"].Permalink != "" || x.notes["其他.md"].Route != "/wiki/xie_zuo" || x.notes["写作.md"].Route == "/wiki/xie_zuo" {
+		t.Fatal(x.routes)
+	}
+	a := httptest.NewRecorder()
+	w.ServeHTTP(a, httptest.NewRequest("GET", "/wiki/写作", nil))
+	if a.Code != 200 {
+		t.Fatal(a.Code)
+	}
+}
+func TestAssignIDsMixedNewlines(t *testing.T) {
+	src := "---\nslug: hello\n---\n# Demo\r\nbody"
+	data, err := withID([]byte(src), "abc")
+	if err != nil || string(data) != "---\nid: abc\n"+src[4:] {
+		t.Fatalf("unexpected metadata or body: %q, %v", data, err)
+	}
+}
+
+func TestAssignIDs(t *testing.T) {
+	files := map[string]string{"a.md": "\ufeff---\r\nslug: hello\r\n---\r\n# Demo\r\nbody", "b.md": "正文", "c.md": "---\nid: mine\n---\nC", "d.md": "---\ndraft: true\n---\nD"}
+	w := makeVault(t, files)
+	read := func(k string) string {
+		b, e := os.ReadFile(filepath.Join(w.root, k))
+		if e != nil {
+			t.Fatal(e)
+		}
+		return string(b)
+	}
+	if err := w.assignIDs(false); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range files {
+		if read(k) != v {
+			t.Fatal("preview changed file")
+		}
+	}
+	if err := w.assignIDs(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.scan(); err != nil {
+		t.Fatal(err)
+	}
+	x := w.current.Load()
+	if read("d.md") != files["d.md"] || read("c.md") != files["c.md"] || !strings.HasPrefix(read("a.md"), "\ufeff---\r\nid: ") || x.notes["a.md"].Route != "/wiki/hello" {
+		t.Fatal("lost metadata")
+	}
+	before := read("b.md")
+	if err := w.assignIDs(true); err != nil || before != read("b.md") {
+		t.Fatal("not idempotent")
+	}
+	link := x.notes["b.md"].Permalink
+	if link == "" {
+		t.Fatal("missing permalink")
+	}
+	if err := os.Rename(filepath.Join(w.root, "b.md"), filepath.Join(w.root, "moved.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.scan(); err != nil {
+		t.Fatal(err)
+	}
+	if w.current.Load().notes["moved.md"].Permalink != link {
+		t.Fatal("broken permalink")
+	}
+}
+
+func TestOriginalDefault(t *testing.T) {
+	for _, config := range []string{"", "routing: {redirect: true}", "routing: {mode: original}"} {
+		files := map[string]string{
+			"技术笔记/Linux 基础/C# 入门 100%.md": "# 不同的标题",
+			"技术笔记/示例.md":                  "---\nslug: Keep-Me\n---\nbody",
+			"文.md":                        "1", "闻.md": "2", "FAQ.md": "3", "FAQ/Guide.md": "4",
+		}
+		if config != "" {
+			files[".obsiwiki.yaml"] = config
+		}
+		w := makeVault(t, files)
+		x := w.current.Load()
+		if x.Folders["技术笔记/Linux 基础"] != "技术笔记/Linux 基础" || x.Folders["FAQ"] != "" {
+			t.Fatal(x.Folders)
+		}
+		for _, n := range x.List {
+			s := pathFor(n.Key)
+			if n.Key == "技术笔记/示例.md" {
+				s = "技术笔记/Keep-Me"
+			}
+			if n.Route != wikiURL(s) {
+				t.Fatal(n.Route, s)
+			}
+			rr := httptest.NewRecorder()
+			w.ServeHTTP(rr, httptest.NewRequest("GET", n.Route, nil))
+			if rr.Code != 200 {
+				t.Fatal(n.Route, rr.Code)
+			}
+		}
+	}
+}

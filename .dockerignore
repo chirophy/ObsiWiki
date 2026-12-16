@@ -1,0 +1,13 @@
+**
+!web/
+!web/**
+!public/
+!public/**
+!index.html
+!vite.config.js
+!package*.json
+!go.mod
+!go.sum
+!main.go
+!routing.go
+!ids.go

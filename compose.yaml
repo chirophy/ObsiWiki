@@ -1,0 +1,12 @@
+services:
+  obsiwiki:
+    build: .
+    image: obsiwiki:0.7.1
+    ports:
+      - "127.0.0.1:${WIKI_PORT:-8138}:8138"
+    volumes:
+      - "${WIKI_PATH:-./example}:/vault:ro"
+    environment:
+      SITE_TITLE: "${SITE_TITLE:-ObsiWiki}"
+    read_only: true
+    restart: unless-stopped
