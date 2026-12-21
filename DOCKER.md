@@ -63,6 +63,12 @@ curl --retry 5 --retry-all-errors -fsS http://127.0.0.1:8138/api/version
 3. 在 [GitHub Releases](https://github.com/chirophy/ObsiWiki/releases/new) 创建新标签并发布正式版，例如 package.json 为 1.1.0 时使用 v1.1.0 或 1.1.0。工作流监听 [release.published](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release)，跳过预发布版。普通提交、仅推送标签、保存草稿及编辑旧 Release 均不会发布镜像。请直接发布正式版。
 4. 在 [Actions](https://github.com/chirophy/ObsiWiki/actions/workflows/docker-publish.yml) 查看测试和推送结果。工作流按发布提交构建，使用 [Buildx 交叉编译](https://docs.docker.com/build/building/multi-platform/#cross-compilation) 生成两种架构。版本标签和 latest 必须指向同一镜像索引。等本次完成后再发布下一版。重跑旧版也会更新 latest，避免重跑已被新版取代的任务。
 
+### 手动发布当前版本
+
+打开 [Publish Docker image](https://github.com/chirophy/ObsiWiki/actions/workflows/docker-publish.yml)，点击 **Run workflow**，选择 `main`，输入该分支 package.json 中的版本号（如 `1.0.0`），再点击 **Run workflow**。其他分支会跳过发布，版本不匹配会在登录前失败。
+
+手动运行会构建所选 main 提交，输入的版本号只用于核对，不会检出历史标签。它与正式发布共用测试、登录、推送及校验步骤，会同时覆盖同版本镜像和 latest，不会创建 GitHub Release。完成后在运行摘要核对两个标签的 Digest。
+
 可在发布后核对两个标签的 Digest 和 Linux 平台列表。
 
 ```sh

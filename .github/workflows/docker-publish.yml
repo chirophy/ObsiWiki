@@ -1,6 +1,12 @@
 name: Publish Docker image
 
 on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Confirm package.json version to publish (e.g. 1.0.0). Also replaces latest.'
+        required: true
+        type: string
   release:
     types: [published]
 
@@ -13,7 +19,10 @@ concurrency:
 
 jobs:
   publish:
-    if: github.repository == 'chirophy/ObsiWiki' && !github.event.release.prerelease
+    if: >-
+      github.repository == 'chirophy/ObsiWiki' &&
+      ((github.event_name == 'release' && !github.event.release.prerelease) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -25,12 +34,12 @@ jobs:
 
       - name: Check release version and reviewed inputs
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.version }}
         run: |
           python3 scripts/release.py --check
           version=$(node -p "require('./package.json').version")
           if [[ "$RELEASE_TAG" != "v$version" && "$RELEASE_TAG" != "$version" ]]; then
-            echo "::error::Release tag must match package.json ($version)"
+            echo "::error::Release tag or manual version must match package.json ($version)"
             exit 1
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
