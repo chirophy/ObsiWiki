@@ -62,10 +62,10 @@ jobs:
 
       - name: Sign in to Docker Hub
         env:
-          USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          USERNAME: chirophy
+          TOKEN: ${{ secrets.CHIROPHY }}
         run: |
-          : "${USERNAME:?Missing DOCKERHUB_USERNAME}" "${TOKEN:?Missing DOCKERHUB_TOKEN}"
+          : "${TOKEN:?Missing CHIROPHY repository secret}"
           printf '%s' "$TOKEN" | docker login --username "$USERNAME" --password-stdin
 
       - name: Build, run frontend tests and publish both tags

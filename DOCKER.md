@@ -58,7 +58,7 @@ curl --retry 5 --retry-all-errors -fsS http://127.0.0.1:8138/api/version
 
 ## 维护者发布流程
 
-1. 在 Docker Hub 创建公开仓库 `chirophy/obsiwiki`，创建具有读取和写入权限的访问令牌。在 [GitHub Actions 仓库密钥](https://github.com/chirophy/ObsiWiki/settings/secrets/actions) 中设置 `DOCKERHUB_USERNAME`（chirophy）和 `DOCKERHUB_TOKEN`（令牌）。令牌只放在密钥设置中。
+1. 在 Docker Hub 创建公开仓库 `chirophy/obsiwiki`，创建具有读取和写入权限的访问令牌。工作流使用固定用户名 `chirophy`。在 [GitHub Actions 仓库密钥](https://github.com/chirophy/ObsiWiki/settings/secrets/actions) 中添加名为 `CHIROPHY` 的密钥，值只填写访问令牌。轮换令牌时更新该密钥即可。
 2. 确认仓库已启用 Actions。更新 package.json、package-lock.json、源码 compose.yaml 的版本及更新记录，运行 `python scripts/release.py --check`。将这些更改和工作流提交到发布所用的提交。
 3. 在 [GitHub Releases](https://github.com/chirophy/ObsiWiki/releases/new) 创建新标签并发布正式版，例如 package.json 为 1.1.0 时使用 v1.1.0 或 1.1.0。工作流监听 [release.published](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release)，跳过预发布版。普通提交、仅推送标签、保存草稿及编辑旧 Release 均不会发布镜像。请直接发布正式版。
 4. 在 [Actions](https://github.com/chirophy/ObsiWiki/actions/workflows/docker-publish.yml) 查看测试和推送结果。工作流按发布提交构建，使用 [Buildx 交叉编译](https://docs.docker.com/build/building/multi-platform/#cross-compilation) 生成两种架构。版本标签和 latest 必须指向同一镜像索引。等本次完成后再发布下一版。重跑旧版也会更新 latest，避免重跑已被新版取代的任务。
