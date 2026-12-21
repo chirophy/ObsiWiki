@@ -6,7 +6,7 @@
 
 ## 快速开始
 
-从 [GitHub Releases](https://github.com/chirophy/ObsiWiki/releases/latest) 下载对应的压缩包，解压后按以下任一方式启动。默认访问 [http://127.0.0.1:8138](http://127.0.0.1:8138)，可先浏览随包提供的 5 篇示例笔记。
+Windows 用户可从 [GitHub Releases](https://github.com/chirophy/ObsiWiki/releases/latest) 下载压缩包，浏览随包提供的 5 篇示例笔记。服务器可直接用 [Docker Compose](#docker-compose) 部署 [Docker Hub 镜像](https://hub.docker.com/r/chirophy/obsiwiki)。启动后在本机访问 [http://127.0.0.1:8138](http://127.0.0.1:8138)。
 
 ### Windows x64
 
@@ -32,7 +32,50 @@ $env:VAULT_DIR = 'D:\WikiPublic'
 
 ### Docker Compose
 
-使用 Docker Hub 预构建镜像时，请参阅 [Docker 部署与更新](DOCKER.md)。以下步骤适用于本地源码构建。
+[chirophy/obsiwiki](https://hub.docker.com/r/chirophy/obsiwiki/tags) 支持 Linux AMD64 和 ARM64。默认使用 `chirophy/obsiwiki:latest`，也可以固定到 `chirophy/obsiwiki:1.0.0`。镜像只包含程序和前端资源，笔记和附件保存在宿主机。
+
+> ObsiWiki 没有内置登录。请只挂载准备公开的笔记和附件。默认端口仅绑定本机，公网部署时请配置反向代理和访问控制。
+
+#### 首次部署
+
+在已安装 Docker 和 Compose v2 或更高版本的 Linux 主机上，使用有权限的账户在新目录中执行以下命令。已有部署请直接跳到[更新镜像](#更新镜像)，避免覆盖配置。
+
+```sh
+mkdir -p /opt/obsiwiki/vault
+cd /opt/obsiwiki
+curl -fsSL https://raw.githubusercontent.com/chirophy/ObsiWiki/main/compose.hub.yaml -o compose.yaml
+cat > .env <<'EOF'
+WIKI_VERSION=latest
+WIKI_PATH=./vault
+WIKI_PORT=8138
+SITE_TITLE=ObsiWiki
+EOF
+```
+
+将 Markdown 笔记、图片和可选的 `.obsiwiki.yaml` 放到 `/opt/obsiwiki/vault`，或把 `WIKI_PATH` 改为已有发布目录的绝对路径。目录必须存在，容器用户 `65532:65532` 需要目录遍历和文件读取权限。[镜像版 Compose 配置](compose.hub.yaml) 会将该目录只读挂载到 `/vault`。
+
+```sh
+docker compose config --quiet && docker compose pull && docker compose up -d
+docker compose ps
+curl --retry 5 --retry-all-errors -fsS http://127.0.0.1:8138/api/version
+```
+
+如果修改了 `WIKI_PORT`，请同步调整访问和检查地址。保存笔记后索引自动刷新，无需重启容器或重新构建镜像。
+
+#### 更新镜像
+
+先备份笔记目录、`.env` 和 `compose.yaml`。跟随 `latest` 时直接执行以下命令。固定版本时，先把 `.env` 中的 `WIKI_VERSION` 改为目标版本号（如 `1.0.0`，不带 `v`）。
+
+```sh
+cd /opt/obsiwiki
+docker compose pull && docker compose up -d
+docker compose ps
+docker compose images
+```
+
+更新会沿用原挂载目录和配置。回退时将 `WIKI_VERSION` 改回之前可用的固定版本，再执行相同命令。按镜像摘要回退及故障排查请参阅 [Docker 部署与更新](DOCKER.md)。
+
+### 从源码构建 Docker 镜像
 
 下载文件名以 `source.zip` 结尾的源码包。在解压目录将 `.env.example` 复制为 `.env`，设置笔记目录 `WIKI_PATH` 和本机端口 `WIKI_PORT`，然后运行以下命令。
 
@@ -44,11 +87,9 @@ docker compose up -d --build
 
 升级时将新源码解压到独立目录，沿用原来的笔记目录和端口。使用绝对路径配置 `WIKI_PATH`，确认备份后再停止旧项目并启动新项目。若新版本无法启动，关闭新项目，在旧目录运行 `docker compose up -d`。不要把笔记放进会被替换的源码目录。
 
-> ObsiWiki 没有内置登录。请只挂载准备公开的笔记和附件。公网部署时请另行配置访问控制。
-
 ### Debian 本地图片
 
-在装有 Docker Compose 的 Debian 服务器上解压源码包，进入包含 compose.yaml 的目录。将准备发布的 Markdown 和图片一起放入服务器目录，例如 `/srv/obsiwiki/vault`。容器用户 65532 需要目录遍历和文件读取权限。在 .env 中设置以下内容，保留已有的其他配置。
+两种部署方式都支持本地图片。将准备发布的 Markdown 和图片一起放入服务器目录，例如 `/srv/obsiwiki/vault`。在部署目录的 `.env` 中设置以下内容，保留已有的其他配置。
 
 ```dotenv
 WIKI_PATH=/srv/obsiwiki/vault
@@ -57,7 +98,7 @@ WIKI_PORT=8138
 
 ```sh
 docker compose config --quiet
-docker compose up -d --build
+docker compose up -d
 curl -fsS http://127.0.0.1:8138/api/version
 ```
 
