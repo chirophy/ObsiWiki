@@ -32,6 +32,8 @@ $env:VAULT_DIR = 'D:\WikiPublic'
 
 ### Docker Compose
 
+使用 Docker Hub 预构建镜像时，请参阅 [Docker 部署与更新](DOCKER.md)。以下步骤适用于本地源码构建。
+
 下载文件名以 `source.zip` 结尾的源码包。在解压目录将 `.env.example` 复制为 `.env`，设置笔记目录 `WIKI_PATH` 和本机端口 `WIKI_PORT`，然后运行以下命令。
 
 ```sh

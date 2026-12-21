@@ -1,0 +1,80 @@
+name: Publish Docker image
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-hub-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'chirophy/ObsiWiki' && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      IMAGE: docker.io/chirophy/obsiwiki
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Check release version and reviewed inputs
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          python3 scripts/release.py --check
+          version=$(node -p "require('./package.json').version")
+          if [[ "$RELEASE_TAG" != "v$version" && "$RELEASE_TAG" != "$version" ]]; then
+            echo "::error::Release tag must match package.json ($version)"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          docker compose -f compose.hub.yaml config --quiet
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test backend with compiled web assets
+        run: |
+          npm ci --ignore-scripts --no-fund --no-audit
+          npm run build
+          go test -count=1 .
+          go vet .
+
+      - name: Sign in to Docker Hub
+        env:
+          USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          : "${USERNAME:?Missing DOCKERHUB_USERNAME}" "${TOKEN:?Missing DOCKERHUB_TOKEN}"
+          printf '%s' "$TOKEN" | docker login --username "$USERNAME" --password-stdin
+
+      - name: Build, run frontend tests and publish both tags
+        run: |
+          docker buildx create --driver docker-container --use
+          docker buildx build --platform linux/amd64,linux/arm64 \
+            --tag "$IMAGE:$VERSION" --tag "$IMAGE:latest" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --metadata-file "$RUNNER_TEMP/build.json" --push .
+
+      - name: Verify both tags and architectures
+        run: |
+          digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/build.json")
+          for tag in "$VERSION" latest; do
+            actual=$(docker buildx imagetools inspect "$IMAGE:$tag" | awk '$1 == "Digest:" {print $2; exit}')
+            test "$actual" = "$digest"
+            docker buildx imagetools inspect "$IMAGE@$digest" --raw > "$RUNNER_TEMP/index.json"
+            jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64","arm64"]' "$RUNNER_TEMP/index.json"
+            echo "$IMAGE:$tag @ $digest" >> "$GITHUB_STEP_SUMMARY"
+          done

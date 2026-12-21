@@ -1,0 +1,16 @@
+services:
+  obsiwiki:
+    image: chirophy/obsiwiki:${WIKI_VERSION:-latest}
+    ports:
+      - "127.0.0.1:${WIKI_PORT:-8138}:8138"
+    volumes:
+      - type: bind
+        source: ${WIKI_PATH:-./vault}
+        target: /vault
+        read_only: true
+        bind:
+          create_host_path: false
+    environment:
+      SITE_TITLE: "${SITE_TITLE:-ObsiWiki}"
+    read_only: true
+    restart: unless-stopped

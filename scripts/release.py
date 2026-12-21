@@ -77,7 +77,7 @@ def release(files, output):
         run('go', 'vet', '.')
         run('go', 'build', '-trimpath', '-ldflags=-s -w', '-o', 'ObsiWiki.exe', '.',
             GOOS='windows', GOARCH='amd64', CGO_ENABLED='0')
-        win = {k:v for k,v in files.items() if k.startswith(('example/', 'licenses/')) or k in ('LICENSE','README.md','CHANGELOG.md','CONFIG.md','manage.ps1')}
+        win = {k:v for k,v in files.items() if k.startswith(('example/', 'licenses/')) or k in ('LICENSE','README.md','CHANGELOG.md','CONFIG.md','DOCKER.md','compose.hub.yaml','manage.ps1')}
         win['ObsiWiki.exe'] = (stage / 'ObsiWiki.exe').read_bytes()
         for name, entries in zip(names, [files, win]):
             archive(stage / name, entries)
