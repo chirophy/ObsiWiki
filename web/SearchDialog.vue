@@ -1,15 +1,13 @@
 <script setup>
 import {ref,computed,nextTick,watch,h,onUnmounted} from 'vue'
 import {Search,X} from '@lucide/vue'
+import {highlightPattern} from './navigation.js'
 const props=defineProps({url:Function})
 const emit=defineEmits(['choose'])
 const box=ref(),field=ref(),query=ref(''),hits=ref([]),selected=ref(0),status=ref('')
-const pattern=computed(()=>{
- const terms=query.value.trim().split(/\s+/).filter(Boolean).sort((a,b)=>b.length-a.length)
- return new RegExp('('+terms.map(t=>t.replace(/[.*+?^$()|[\]\\]/g,'\\$&')).join('|')+')','iu')
-})
+const pattern=computed(()=>highlightPattern(query.value))
 // Build text nodes so Markdown and user input never become HTML.
-const Highlight=({text})=>text.split(pattern.value).map((s,i)=>i%2?h('mark',s):s)
+const Highlight=({text})=>pattern.value?text.split(pattern.value).map((s,i)=>i%2?h('mark',s):s):text
 let timer,request
 function cancel(){
  clearTimeout(timer)

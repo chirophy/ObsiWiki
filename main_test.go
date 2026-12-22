@@ -649,3 +649,76 @@ func TestConcurrentReadersDuringRefresh(t *testing.T) {
 		update("# Alpha\n[[a]] " + strings.Repeat("x", i))
 	}
 }
+
+func TestSecurityAndEdgeRegressions(t *testing.T) {
+	// 1. id: null / id: ~ must not become literal permalink /wiki/p/null; non-scalar id warns.
+	w := makeVault(t, map[string]string{
+		".obsiwiki.yaml": "routing: {mode: pinyin}\n",
+		"null-id.md":     "---\nid: null\n---\nhello",
+		"tilde-id.md":    "---\nid: ~\n---\nworld",
+		"seq-id.md":      "---\nid: [a, b]\n---\nbad",
+		"Note.MD":        "---\nslug: upper-ext\n---\nupper",
+		"技术/文档.md":       "---\nslug: gong-ju\n---\noverride",
+		"技术/工具/安装.md":    "child",
+		"技术/工具/子目录/项.md": "grandchild",
+		"target.md":      "## [[other|别名]]\n正文",
+		"other.md":       "hi",
+		"ref.md":         "[[target#别名]]",
+		"pic.png":        "sample",
+	})
+	x := w.current.Load()
+	if x.notes["null-id.md"].Permalink != "" || x.notes["tilde-id.md"].Permalink != "" || x.notes["seq-id.md"].Permalink != "" {
+		t.Fatalf("unexpected permalink for null/invalid id: %+v %+v %+v", x.notes["null-id.md"], x.notes["tilde-id.md"], x.notes["seq-id.md"])
+	}
+	// 2. Single-segment slug colliding with subfolder route in pinyin mode must keep all routes valid English.
+	if x.notes["技术/文档.md"].Route != "/wiki/ji-shu/gong-ju" {
+		t.Fatalf("unexpected note route: %s", x.notes["技术/文档.md"].Route)
+	}
+	if x.Folders["技术/工具"] == "" || !englishPath.MatchString(x.Folders["技术/工具"]) {
+		t.Fatalf("folder lost english route: %v", x.Folders)
+	}
+	for _, k := range []string{"技术/工具/安装.md", "技术/工具/子目录/项.md"} {
+		slug := strings.TrimPrefix(x.notes[k].Route, "/wiki/")
+		if !englishPath.MatchString(slug) {
+			t.Fatalf("non-english child route for %s: %s", k, x.notes[k].Route)
+		}
+	}
+	// 3. Uppercase .MD extension redirects like .md.
+	rr := httptest.NewRecorder()
+	w.ServeHTTP(rr, httptest.NewRequest("GET", "/?note=Note.MD", nil))
+	if rr.Code != 302 || rr.Header().Get("Location") != "/wiki/upper-ext" {
+		t.Fatalf("uppercase .MD redirect failed: %d %v", rr.Code, rr.Header())
+	}
+	// 4. HTTP method guard & Referrer-Policy header.
+	rrPost := httptest.NewRecorder()
+	w.ServeHTTP(rrPost, httptest.NewRequest("POST", "/api/index", nil))
+	if rrPost.Code != 405 || rrPost.Header().Get("Allow") != "GET, HEAD" || rrPost.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Fatalf("method guard or headers failed: %d %v", rrPost.Code, rrPost.Header())
+	}
+	// 5. /asset sets Cache-Control: no-cache and Last-Modified for conditional requests.
+	rrImg := httptest.NewRecorder()
+	w.ServeHTTP(rrImg, httptest.NewRequest("GET", "/asset?file=pic.png", nil))
+	if rrImg.Code != 200 || rrImg.Header().Get("Cache-Control") != "no-cache" || rrImg.Header().Get("Last-Modified") == "" {
+		t.Fatalf("asset caching headers failed: %d %v", rrImg.Code, rrImg.Header())
+	}
+	// 6. Search rejects excessive word count (>20) to prevent amplification.
+	if hits := x.search(strings.Repeat("a ", 25)); len(hits) != 0 {
+		t.Fatalf("expected empty hits for >20 search terms, got %d", len(hits))
+	}
+	// 7. Heading containing wiki link alias matches without false warning.
+	var report strings.Builder
+	x.report(&report)
+	if strings.Contains(report.String(), "小节需核对") {
+		t.Fatalf("unexpected heading warning: %s", report.String())
+	}
+	if !strings.Contains(report.String(), "永久 ID 格式异常") {
+		t.Fatalf("expected non-scalar id warning: %s", report.String())
+	}
+	// 8. assign-ids handles empty front matter cleanly and rejects unclosed ---.
+	if out, err := withID([]byte("---\n---\nbody"), "abc12345"); err != nil || string(out) != "---\nid: abc12345\n---\nbody" {
+		t.Fatalf("empty front matter withID failed: %q %v", out, err)
+	}
+	if _, err := withID([]byte("---\n\n# Title\nBody"), "abc12345"); err == nil {
+		t.Fatal("expected error on unclosed front matter")
+	}
+}

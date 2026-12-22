@@ -12,7 +12,8 @@ function Get-WikiListener {
     $listeners=Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue |
         Where-Object { $_.LocalAddress -in @('127.0.0.1','0.0.0.0','::') }
     foreach($socket in $listeners){
-        $ownerProcess=Get-Process -Id $socket.OwningProcess
+        $ownerProcess=Get-Process -Id $socket.OwningProcess -ErrorAction SilentlyContinue
+        if(!$ownerProcess){continue}
         if($ownerProcess.Path -ne $exe -or $socket.LocalAddress -ne '127.0.0.1'){
             throw "端口 $Port 被其他服务占用 (PID $($socket.OwningProcess))，未停止该服务。"
         }

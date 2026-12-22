@@ -37,7 +37,7 @@ type Note struct {
 	Recent                                      int64  `json:"recent"`
 	slug                                        string
 	date                                        int64
-	text                                        string
+	compact, text                               string
 	searchTitle, searchPath, spelling, initials string
 }
 type Stamp struct{ Size, Time int64 }
@@ -130,12 +130,23 @@ func parseDocument(key string, raw []byte) (*Note, bool) {
 	if recent == 0 {
 		recent = date
 	}
+	id := ""
+	switch meta.ID.Kind {
+	case 0:
+	case yaml.ScalarNode:
+		if meta.ID.Tag != "!!null" {
+			id = strings.TrimSpace(meta.ID.Value)
+		}
+	default:
+		id = meta.ID.Tag
+	}
 	full, short := searchSpelling(title)
+	compact := strings.Join(strings.Fields(body), " ")
 	return &Note{
-		id: meta.ID.Value, Key: key, Title: title, Body: body, Order: meta.Order,
+		id: id, Key: key, Title: title, Body: body, Order: meta.Order,
 		slug: meta.Slug, date: date, Recent: recent,
 		searchTitle: strings.ToLower(title), searchPath: strings.ToLower(key),
-		spelling: full, initials: short, text: strings.ToLower(body), doc: extractLinks(body),
+		spelling: full, initials: short, compact: compact, text: strings.ToLower(compact), doc: extractLinks(body),
 	}, false
 }
 
@@ -302,6 +313,10 @@ func (w *Wiki) scan() error {
 	changed := old == nil
 	err := filepath.WalkDir(w.root, func(file string, d fs.DirEntry, err error) error {
 		if err != nil {
+			if file != w.root && os.IsNotExist(err) {
+				changed = true
+				return nil
+			}
 			return err
 		}
 		if file == w.root {
@@ -310,6 +325,10 @@ func (w *Wiki) scan() error {
 		if file == filepath.Join(w.root, ".obsiwiki.yaml") && d.Type().IsRegular() {
 			info, e := d.Info()
 			if e != nil {
+				if os.IsNotExist(e) {
+					changed = true
+					return nil
+				}
 				return e
 			}
 			stamp := Stamp{info.Size(), info.ModTime().UnixNano()}
@@ -320,6 +339,11 @@ func (w *Wiki) scan() error {
 			}
 			data, e := os.ReadFile(file)
 			if e != nil {
+				if os.IsNotExist(e) {
+					delete(idx.files, d.Name())
+					changed = true
+					return nil
+				}
 				return e
 			}
 			if e = yaml.Unmarshal(data, &idx.config); e != nil {
@@ -347,6 +371,10 @@ func (w *Wiki) scan() error {
 		}
 		info, err := d.Info()
 		if err != nil {
+			if os.IsNotExist(err) {
+				changed = true
+				return nil
+			}
 			return err
 		}
 		stamp := Stamp{info.Size(), info.ModTime().UnixNano()}
@@ -370,6 +398,11 @@ func (w *Wiki) scan() error {
 		} else {
 			data, e := os.ReadFile(file)
 			if e != nil {
+				if os.IsNotExist(e) {
+					delete(idx.files, k)
+					changed = true
+					return nil
+				}
 				return e
 			}
 			n, invalid = parseDocument(k, data)
@@ -425,13 +458,40 @@ func searchSpelling(title string) (string, string) {
 	return full.String(), short.String()
 }
 
+func snippetAround(compact, lower string, words []string) string {
+	start := 0
+	for _, word := range words {
+		if idx := strings.Index(lower, word); idx >= 0 {
+			start = max(0, len([]rune(lower[:idx]))-18)
+			break
+		}
+	}
+	// Walk only until start+84 runes instead of converting the entire note to []rune.
+	byteStart, byteEnd := len(compact), len(compact)
+	runes := 0
+	for i := range compact {
+		if runes == start {
+			byteStart = i
+		}
+		if runes == start+84 {
+			byteEnd = i
+			break
+		}
+		runes++
+	}
+	if byteStart >= len(compact) {
+		return ""
+	}
+	return compact[byteStart:byteEnd]
+}
+
 func (x *Index) search(q string) []map[string]string {
 	out := []map[string]string{}
 	if len(q) > 500 {
 		return out
 	}
 	words := strings.Fields(strings.ToLower(q))
-	if len(words) == 0 {
+	if len(words) == 0 || len(words) > 20 {
 		return out
 	}
 	// Keep the existing catalog order within each rank, even after the first 60 matches.
@@ -463,17 +523,7 @@ next:
 	}
 	for _, bucket := range ranks {
 		for _, n := range bucket {
-			body := strings.Join(strings.Fields(n.Body), " ")
-			lower := strings.ToLower(body)
-			start := 0
-			for _, word := range words {
-				if prefix, _, ok := strings.Cut(lower, word); ok {
-					start = max(0, len([]rune(prefix))-18)
-					break
-				}
-			}
-			s := []rune(body)
-			out = append(out, map[string]string{"key": n.Key, "title": n.Title, "snippet": string(s[start:min(len(s), start+84)])})
+			out = append(out, map[string]string{"key": n.Key, "title": n.Title, "snippet": snippetAround(n.compact, n.text, words)})
 			if len(out) == 60 {
 				return out
 			}
@@ -484,8 +534,14 @@ next:
 func (w *Wiki) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	h := rw.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 	h.Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		h.Set("Allow", "GET, HEAD")
+		http.Error(rw, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		return
+	}
 	x := w.current.Load()
 	key := r.URL.Query().Get("note")
 	reply := func(v any) { h.Set("Content-Type", "application/json; charset=utf-8"); json.NewEncoder(rw).Encode(v) }
@@ -520,7 +576,12 @@ func (w *Wiki) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer file.Close()
-		http.ServeContent(rw, r, k, time.Time{}, file)
+		var modTime time.Time
+		if info, err := file.Stat(); err == nil {
+			modTime = info.ModTime()
+		}
+		h.Set("Cache-Control", "no-cache")
+		http.ServeContent(rw, r, k, modTime, file)
 	case "/theme-init.js":
 		b, _ := static.ReadFile("dist/theme-init.js")
 		h.Set("Content-Type", "text/javascript; charset=utf-8")
@@ -531,7 +592,7 @@ func (w *Wiki) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/" || r.URL.Path == "/wiki" || r.URL.Path == "/wiki/" {
 				q := r.URL.Query()
 				target := ""
-				if strings.HasSuffix(key, ".md") {
+				if strings.HasSuffix(strings.ToLower(key), ".md") {
 					n := x.notes[key]
 					if n == nil {
 						n = x.notes[x.Aliases[pathFor(key)]]
@@ -621,6 +682,13 @@ func main() {
 	}()
 	addr := env("HOST", "127.0.0.1") + ":" + env("PORT", "8138")
 	fmt.Println("ObsiWiki http://" + addr)
-	s := http.Server{Addr: addr, Handler: w, ReadHeaderTimeout: 5 * time.Second}
+	s := http.Server{
+		Addr:              addr,
+		Handler:           w,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    64 << 10,
+	}
 	log.Fatal(s.ListenAndServe())
 }

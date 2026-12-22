@@ -17,6 +17,7 @@ function clamp(offset,size,view){
  return Math.min(limit,Math.max(-limit,offset))
 }
 function move(dx,dy){
+ if(!photo.value||!box.value)return
  x.value=clamp(dx,photo.value.width,box.value.clientWidth)
  y.value=clamp(dy,photo.value.height,box.value.clientHeight)
 }
@@ -33,11 +34,15 @@ function start(e){
  drag={id:e.pointerId,x:e.clientX-x.value,y:e.clientY-y.value}
 }
 function pan(e){if(drag?.id===e.pointerId)move(e.clientX-drag.x,e.clientY-drag.y)}
+function onKey(e){
+ if(e.key==='+'||e.key==='=')zoom(1.25)
+ else if(e.key==='-')zoom(.8)
+}
 defineExpose({open,close:()=>box.value.close()})
 </script>
 <template>
 <dialog class="viewer" ref="box" aria-label="图片预览" @click.self="box.close()" @close="src='';reset()"
- @wheel.prevent="zoom($event.deltaY<0?1.2:1/1.2,$event)" @keydown.+="zoom(1.25)" @keydown.-="zoom(.8)">
+ @wheel.prevent="zoom($event.deltaY<0?1.2:1/1.2,$event)" @keydown="onKey">
  <img v-if="src" ref="photo" :src="src" :alt="alt" referrerpolicy="no-referrer" draggable="false" :style="{transform,cursor:scale>1?'grab':'zoom-in'}"
   @dblclick="scale>1?reset():zoom(2,$event)" @pointerdown="start" @pointermove="pan" @lostpointercapture="drag=null">
  <div class="controls">

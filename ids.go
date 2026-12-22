@@ -20,8 +20,16 @@ func withID(src []byte, id string) ([]byte, error) {
 	}
 	prefix := string(src[:len(src)-len(body)]) + "---" + nl + "id: " + id + nl
 	if rest, ok := strings.CutPrefix(string(body), "---"+nl); ok {
+		lines := strings.Split(strings.ReplaceAll(string(body), "\r\n", "\n"), "\n")
+		i := 1
+		for i < len(lines) && strings.TrimSpace(lines[i]) != "---" {
+			i++
+		}
+		if i == len(lines) {
+			return nil, fmt.Errorf("unclosed front matter")
+		}
 		var fields map[string]any
-		if err := yaml.NewDecoder(strings.NewReader(string(body))).Decode(&fields); err != nil {
+		if err := yaml.Unmarshal([]byte(strings.Join(lines[1:i], "\n")), &fields); err != nil {
 			return nil, err
 		}
 		for k := range fields {

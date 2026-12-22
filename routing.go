@@ -99,6 +99,7 @@ func (x *Index) buildRoutes() {
 	x.folderKeys = map[string]string{}
 	ids, live, manualDirs := map[string]int{}, map[string]bool{}, map[string]int{}
 	reserved := map[string]bool{}
+	singleSlugs := map[string][]string{}
 	for _, n := range x.List {
 		n.Legacy, n.Permalink, n.Route = "", "", ""
 		x.routes[pathFor(n.Key)] = n.Key
@@ -113,7 +114,11 @@ func (x *Index) buildRoutes() {
 			raw = n.slug
 		}
 		if custom || strings.Contains(raw, "/") || path.Dir(n.Key) == "." {
-			reserved[cleanRoute(raw)] = true
+			if s := cleanRoute(raw); s != "" {
+				reserved[s] = true
+			}
+		} else if s := cleanRoute(raw); s != "" {
+			singleSlugs[path.Dir(n.Key)] = append(singleSlugs[path.Dir(n.Key)], s)
 		}
 	}
 	for a, k := range x.config.Aliases {
@@ -130,6 +135,14 @@ func (x *Index) buildRoutes() {
 			x.folderKeys[s] = d
 		}
 	}
+	// Parents precede their descendants so single-segment note slugs can reserve paths before child folders allocate.
+	sort.Slice(dirs, func(i, j int) bool {
+		di, dj := strings.Count(dirs[i], "/"), strings.Count(dirs[j], "/")
+		if di != dj {
+			return di < dj
+		}
+		return dirs[i] < dirs[j]
+	})
 	// Explicit routes, aliases and original filenames always beat generated paths.
 	free := func(s, key string) bool {
 		return x.folderKeys[s] == "" && ((key != "" && x.routes[s] == key) || (!reserved[s] && x.routes[s] == ""))
@@ -141,7 +154,6 @@ func (x *Index) buildRoutes() {
 		}
 		return s
 	}
-	sort.Strings(dirs) // parents precede their descendants
 	dirOf := func(k string) string {
 		d := path.Dir(k)
 		if s := x.Folders[d]; s != "" {
@@ -152,7 +164,27 @@ func (x *Index) buildRoutes() {
 		}
 		return d
 	}
+	reservedParents := map[string]bool{}
+	reserveSingleSlugs := func(parent string) {
+		if reservedParents[parent] {
+			return
+		}
+		reservedParents[parent] = true
+		base := x.Folders[parent]
+		if base == "" && parent != "." {
+			base = parent
+		}
+		for _, slug := range singleSlugs[parent] {
+			s := path.Join(base, slug)
+			reserved[s] = true
+			if dir := x.folderKeys[s]; dir != "" {
+				delete(x.Folders, dir)
+				delete(x.folderKeys, s)
+			}
+		}
+	}
 	for _, d := range dirs {
+		reserveSingleSlugs(path.Dir(d))
 		if x.Folders[d] != "" {
 			continue
 		}

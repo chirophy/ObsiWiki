@@ -69,3 +69,42 @@ test('本地图片支持库内路径、相对路径和唯一文件名',async()=>
  assert.equal(p.html.split('/asset?file='+encodeURIComponent(img)).length,4)
  assert.match(p.html,/width="320"/)
 })
+
+test('拦截畸形外链图片协议、拒绝不安全协议并为外链添加 noreferrer',async()=>{
+ const src=[
+  '![a](https:evil.com/track.png)',
+  '![b](https:/evil.com/track.png)',
+  '![c](http:evil.com/track.png)',
+  '![d](file:///etc/passwd)',
+  '![e](data:image/svg+xml;base64,PHN2Zy8+)',
+  '![f](data:image/png;base64,iVBORw0KGgo=)',
+  '![g](https://user:pass@evil.com/a.png)',
+  '![h](ftp://evil.com/a.png)',
+  '[外链](https://example.org/path)'
+ ].join('\n\n')
+ const {html}=await renderNote({list:[{key:'a.md'}],images:[]},'a.md',()=>src)
+ assert.doesNotMatch(html,/<img[^>]+evil\.com/)
+ assert.doesNotMatch(html,/<img[^>]+svg\+xml/)
+ assert.doesNotMatch(html,/<img[^>]+file:/)
+ assert.equal((html.match(/class="remote-image"[^>]+data-src="https:\/\/evil\.com\/track\.png"/g)||[]).length,2)
+ assert.match(html,/<a rel="noopener noreferrer" target="_blank" href="http:\/\/evil\.com\/track\.png">c<\/a>/)
+ assert.equal((html.match(/图片地址不可用/g)||[]).length,2)
+ assert.match(html,/<img src="data:image\/png;base64,iVBORw0KGgo=" alt="f">/)
+ assert.match(html,/<a href="https:\/\/example\.org\/path" rel="noopener noreferrer">外链<\/a>/)
+})
+
+test('代码块内的嵌入示例不消耗预加载预算，引用块内的 aside 不重复套嵌，相对路径边界对齐后端',async()=>{
+ const list=[{key:'a.md'},{key:'real.md'},{key:'b.md'}]
+ for(let i=1;i<=17;i++)list.push({key:'n'+i+'.md'})
+ const body='```\n'+Array.from({length:17},(_,i)=>'![[n'+(i+1)+']]').join('\n')+'\n```\n\n![[real]]\n\n> <aside>\n> hello\n> </aside>\n\n[带参数](b.md?x=1)\n\n[越界](../b.md)'
+ const fetched=[]
+ const {html}=await renderNote({list,images:[]},'a.md',async k=>{
+  fetched.push(k)
+  return k==='a.md'?body:'BODY_'+k
+ })
+ assert.deepEqual(fetched,['a.md','real.md'])
+ assert.match(html,/class="embed"[\s\S]*BODY_real\.md/)
+ assert.equal((html.match(/<blockquote>/g)||[]).length,1)
+ assert.match(html,/href="\/wiki\?note=b\.md">带参数<\/a>/)
+ assert.match(html,/href="#missing">越界<\/a>/)
+})

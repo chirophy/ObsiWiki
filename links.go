@@ -36,10 +36,25 @@ func (wikiParser) Parse(_ ast.Node, r text.Reader, _ parser.Context) ast.Node {
 	if end <= start || end+1 >= len(line) || line[end+1] != ']' {
 		return nil
 	}
-	target, _, _ := bytes.Cut(line[start:end], []byte("|"))
+	target, label, hasLabel := bytes.Cut(line[start:end], []byte("|"))
 	node := ast.NewLink()
 	node.Destination = target
 	node.SetAttributeString("wiki", true)
+	display := label
+	if !hasLabel {
+		name, heading, _ := bytes.Cut(target, []byte("#"))
+		if i := bytes.LastIndexByte(name, '/'); i >= 0 {
+			name = name[i+1:]
+		}
+		if len(name) > 0 {
+			display = name
+		} else {
+			display = heading
+		}
+	}
+	if len(display) > 0 {
+		node.AppendChild(node, ast.NewString(display))
+	}
 	r.Advance(end + 2)
 	return node
 }
@@ -70,6 +85,29 @@ type documentLinks struct {
 }
 
 func headingID(s string) string { return strings.Join(strings.Fields(s), "-") }
+func headingText(n ast.Node, src []byte) string {
+	var b strings.Builder
+	ast.Walk(n, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch t := node.(type) {
+		case *ast.Text:
+			b.Write(t.Segment.Value(src))
+		case *ast.String:
+			b.Write(t.Value)
+		case *ast.CodeSpan:
+			for c := t.FirstChild(); c != nil; c = c.NextSibling() {
+				if txt, ok := c.(*ast.Text); ok {
+					b.Write(txt.Segment.Value(src))
+				}
+			}
+			return ast.WalkSkipChildren, nil
+		}
+		return ast.WalkContinue, nil
+	})
+	return b.String()
+}
 func extractLinks(body string) documentLinks {
 	src := []byte(body)
 	tree := markdownLinks.Parse(text.NewReader(src))
@@ -89,7 +127,7 @@ func extractLinks(body string) documentLinks {
 		case *ast.AutoLink:
 			doc.refs = append(doc.refs, reference{raw: string(n.URL(src))})
 		case *ast.Heading:
-			id := headingID(string(n.Text(src)))
+			id := headingID(headingText(n, src))
 			count := counts[id]
 			counts[id]++
 			if count > 0 {

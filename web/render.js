@@ -65,7 +65,9 @@ md.block.ruler.before('paragraph','notion_aside',(state,start,end,silent)=>{
  while(stop<end&&!line(stop).endsWith('</aside>'))stop++
  if(stop===end)return false
  if(silent)return true
- const content=state.src.slice(state.bMarks[start]+state.tShift[start]+7,state.eMarks[stop]).trimEnd().slice(0,-8).trim()
+ const lines=[]
+ for(let i=start;i<=stop;i++)lines.push(line(i))
+ const content=lines.join('\n').slice(7,-8).trim()
  state.push('notion_open','div',1).attrSet('class','notion-aside')
  const inner=[]
  md.block.parse(content,state.md,state.env,inner)
@@ -133,23 +135,33 @@ md.renderer.rules.wiki=(ts,i,o,env)=>{
     return '<section class="embed">'+a+env.render(key,env.chain,env.budget).html+'</section>'
   return a
 }
+const safeDataImage=/^data:image\/(?:png|jpe?g|gif|webp|avif);base64,[a-z0-9+/=\s]+$/i
 for(const type of ['image','link_open']){
   const original=md.renderer.rules[type]
   md.renderer.rules[type]=(ts,i,o,env,self)=>{
     const t=ts[i], attr=type==='image'?'src':'href', url=t.attrGet(attr)||''
-    if(type==='image'&&/^(?:https?:)?\/\//i.test(url)){
+    if(type==='image'&&/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(url)){
+      if(/^data:/i.test(url)){
+        if(!safeDataImage.test(url))return '图片地址不可用'
+        return original?original(ts,i,o,env,self):self.renderToken(ts,i,o)
+      }
       try{
-        const u=new URL(url,'https://localhost')
-        if(u.username||u.password)return '图片地址不可用'
+        const u=url.startsWith('//')?new URL(url,'https://localhost'):new URL(url)
+        if((u.protocol!=='https:'&&u.protocol!=='http:')||u.username||u.password||!u.hostname)return '图片地址不可用'
         const name=esc(textOf(t.children)||'外链图片')
         const href=esc(u.href)
         if(u.protocol==='https:')return '<button type="button" class="remote-image" data-src="'+href+'" data-alt="'+name+'">加载图片 · '+esc(u.hostname)+'</button>'
-        return '<a rel="noreferrer" target="_blank" href="'+href+'">'+name+'</a>'
+        return '<a rel="noopener noreferrer" target="_blank" href="'+href+'">'+name+'</a>'
       }catch{return '图片地址不可用'}
     }
     if(type==='link_open'&&/^\/wiki(?:[/?#]|$)/.test(url))return self.renderToken(ts,i,o)
-    if(!/^(?:[a-z]+:|\/\/|#)/i.test(url)){
-      const [name,h]=url.split('#')
+    if(type==='link_open'&&/^(?:https?:)?\/\//i.test(url)){
+      if(!t.attrGet('rel'))t.attrSet('rel','noopener noreferrer')
+      return original?original(ts,i,o,env,self):self.renderToken(ts,i,o)
+    }
+    if(!/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(url)){
+      const [pathPart,h]=url.split('#')
+      const name=pathPart.split('?')[0]
       const k=env.find(decode(name),env.key)
       if(k&&env.notes.has(k)&&type==='link_open'){env.refs.add(k);t.attrSet(attr,link(env,k,decode(h||'')))}
       else if(k&&picture.test(k))t.attrSet(attr,'/asset?file='+encodeURIComponent(k))
@@ -193,7 +205,7 @@ export async function renderNote(index,key,read){
     join:(dir,k)=>{
       const out=[]
       for(const part of (dir+'/'+k).split('/')){
-        if(part==='..')out.pop()
+        if(part==='..'){if(!out.length)return null;out.pop()}
         else if(part&&part!=='.')out.push(part)
       }
       return out.join('/')
@@ -204,7 +216,7 @@ export async function renderNote(index,key,read){
     let k=name.trim().replace(/^\/+/,'')
     if(!picture.test(k)&&!k.toLowerCase().endsWith('.md'))k+='.md'
     const rel=path.posix.join(path.posix.dirname(from),k)
-    return (!name.startsWith('/')&&(notes.has(rel)||assets.has(rel))?rel:null)||
+    return (!name.startsWith('/')&&rel&&(notes.has(rel)||assets.has(rel))?rel:null)||
       (notes.has(k)||assets.has(k)?k:lookup.get(norm(k)))
   }
   function render(key,parents=[],budget={left:16}){
@@ -218,14 +230,26 @@ export async function renderNote(index,key,read){
     return page
   }
 
-
+  function extractEmbeds(body){
+    const targets=[]
+    for(const token of md.parse(body,{})){
+      if(token.type!=='inline'||!token.children)continue
+      for(const child of token.children){
+        if(child.type!=='wiki'||!child.meta?.embed)continue
+        const [raw]=child.meta.value.split('|')
+        const [name,heading]=raw.split('#')
+        if(name&&!heading)targets.push(name)
+      }
+    }
+    return targets
+  }
   let remaining=17
   async function fetchNote(k,depth){
     const doc=notes.get(k)
     if(!doc||doc.body!=null||remaining--<=0)return
     doc.body=await read(k)
-    if(depth<2)for(const m of doc.body.matchAll(/!\[\[([^\]|#\n]+)(?:\|[^\]]*)?\]\]/g)){
-      await fetchNote(find(m[1],k),depth+1)
+    if(depth<2)for(const name of extractEmbeds(doc.body)){
+      await fetchNote(find(name,k),depth+1)
     }
   }
   await fetchNote(key,0)

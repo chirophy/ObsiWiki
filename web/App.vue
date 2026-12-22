@@ -44,15 +44,19 @@ const entries=computed(()=>{
  if(items.length<=count+1)return items
  return [...items.slice(0,count),{name:count?'更多':'快捷链接',links:items.slice(count).flatMap(item=>item.links||[item])}]
 })
+const openMenus=()=>document.querySelectorAll('header details[open]')
 const openMenu=()=>document.querySelector('header details[open]')
-function closeLinks(){
- openMenu()?.removeAttribute('open')
+function closeLinks(except){
+ for(const el of openMenus())if(el!==except)el.removeAttribute('open')
 }
 const cards=computed(()=>folders.value.children.filter(g=>g.children))
 const icons=new Map(Object.entries({monitor:Monitor,network:Network,container:Container,'hard-drive':HardDrive,code:Code,bookmark:Bookmark,'pen-line':PenLine,layers:Layers}))
 const icon=g=>g.key?icons.get(home.value.icons?.[g.key])||Folder:BookOpen
 const recent=computed(()=>recentNotes(index.value.list,home.value.recent))
-const dateText=n=>new Date(n.recent*1000).toISOString().slice(0,10)
+const dateText=n=>{
+ const d=new Date(n.recent*1000)
+ return Number.isNaN(d.getTime())?'':d.toISOString().slice(0,10)
+}
 const overview=computed(()=>wiki.value&&!route.value.slug&&!route.value.note)
 const group=computed(()=>overview.value?groups.value.get(route.value.folder):undefined)
 const rows=computed(()=>sections(group.value))
@@ -79,9 +83,18 @@ const reduced=matchMedia('(prefers-reduced-motion: reduce)')
 let serial=0,retry=null,transition,failedIndex=false
 function addCopyButtons(){
  for(const pre of article.value?.querySelectorAll('pre')||[]){
-  if(pre.querySelector('button'))continue
+  const code=pre.querySelector('code')
+  if(!code||pre.querySelector('button'))continue
   const b=document.createElement('button');b.textContent='复制'
-  b.onclick=async()=>{try{await navigator.clipboard.writeText(pre.querySelector('code').textContent);b.textContent='已复制'}catch{b.textContent='请手动复制'}}
+  let timer
+  b.onclick=async()=>{
+   try{
+    await navigator.clipboard.writeText(code.textContent)
+    b.textContent='已复制'
+    clearTimeout(timer)
+    timer=setTimeout(()=>{b.textContent='复制'},1600)
+   }catch{b.textContent='请手动复制'}
+  }
   pre.append(b)
  }
 }
@@ -174,7 +187,9 @@ onMounted(()=>{
  setTimeout(poll,2000)
  window.addEventListener('popstate',e=>navigate(location.href,'pop',e.state?.y))
  document.addEventListener('click',event=>{
-  if(!openMenu()?.contains(event.target)||event.target.closest('a'))closeLinks()
+  const inside=event.target.closest?.('header details[open]')
+  if(!inside||event.target.closest('a'))closeLinks()
+  else closeLinks(inside)
   const u=localLink(event)
   if(!u)return
   event.preventDefault()

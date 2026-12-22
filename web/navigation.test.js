@@ -131,3 +131,15 @@ test('互链只显示一次，去除自链和不存在的目标，区分同名�
  ])
  assert.deepEqual(relatedNotes(list,'e'),[])
 })
+
+import {highlightPattern} from './navigation.js'
+test('大写 .MD 扩展名的旧查询参数同样命中别名，搜索高亮正则安全处理花括号与空串',()=>{
+ const index={list:[{key:'新.MD',route:'/wiki/new'}],aliases:{旧:'新.MD'}}
+ assert.equal(resolveRoute(index,routeOf('/?note=旧.MD')),'新.MD')
+ assert.equal(highlightPattern('   '),null)
+ for(const q of ['{','}','foo {bar} [baz]']){
+  const re=highlightPattern(q)
+  assert.ok(re instanceof RegExp)
+  assert.ok('test {bar} [baz]'.split(re).length>=3)
+ }
+})

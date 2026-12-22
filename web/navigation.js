@@ -12,7 +12,7 @@ export function resolveRoute(index,route){
     ??index.list.find(n=>n.key.slice(0,-3)===route.slug)?.key
     ??index.list.find(n=>n.legacy===route.slug)?.key
     ??alias(route.slug)
-  if(route.note?.endsWith('.md')&&!index.list.some(n=>n.key===route.note))
+  if(/\.md$/i.test(route.note||'')&&!index.list.some(n=>n.key===route.note))
     return alias(route.note.slice(0,-3))??route.note
   return route.note||undefined
 }
@@ -123,6 +123,12 @@ export function recentNotes(list,settings){
   if(settings?.enabled===false)return []
   const limit=settings?.limit>0?settings.limit:5
   return [...list].sort((a,b)=>b.recent-a.recent).slice(0,limit)
+}
+
+export function highlightPattern(query = '') {
+  const terms = query.trim().split(/\s+/).filter(Boolean).sort((a, b) => b.length - a.length)
+  if (!terms.length) return null
+  return new RegExp('(' + terms.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'iu')
 }
 
 // A reciprocal pair belongs in one group, even with several mentions or embeds.
