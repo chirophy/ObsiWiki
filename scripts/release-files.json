@@ -65,5 +65,7 @@
   "web/render.js": null,
   "web/render.test.js": null,
   "web/style.css": null,
-  "web/theme.css": null
+  "web/theme.css": null,
+  "web/theme.js": null,
+  "web/theme.test.js": null
 }

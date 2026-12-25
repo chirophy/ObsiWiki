@@ -1,7 +1,8 @@
 <script setup>
 import {computed,ref,shallowRef,onMounted,nextTick,watch} from 'vue'
-import {Link2,ArrowRight,ArrowUpRight,ArrowLeft,Search,Sun,Moon,Menu,List,BookOpen,FileText,Monitor,Network,Container,HardDrive,Code,Bookmark,PenLine,Layers,Folder,ChevronRight} from '@lucide/vue'
+import {Link2,ArrowRight,ArrowUpRight,ArrowLeft,Search,Sun,Moon,SunMoon,Menu,List,BookOpen,FileText,Monitor,Network,Container,HardDrive,Code,Bookmark,PenLine,Layers,Folder,ChevronRight} from '@lucide/vue'
 import {relatedNotes,bannerItems,canonicalRoute,catalog,sections,recentNotes,routeOf,localLink,pageLoader,resolveRoute} from './navigation.js'
+import {parseTheme,resolveDark,nextTheme,themeLabel} from './theme.js'
 import Landscape from './Landscape.vue'
 import SearchDialog from './SearchDialog.vue'
 import Lightbox from './Lightbox.vue'
@@ -10,7 +11,13 @@ const route=shallowRef(routeOf(location.href))
 const wiki=computed(()=>route.value.wiki)
 const pending=ref(false)
 const index=shallowRef({site:'ObsiWiki',list:[],images:[]})
-const page=shallowRef(),dark=ref(document.documentElement.classList.contains('dark')),menu=ref(false),failed=ref(false)
+const scheme=matchMedia('(prefers-color-scheme: dark)')
+const systemDark=ref(scheme.matches)
+const readTheme=()=>{try{return parseTheme(localStorage.theme)}catch{return 'system'}}
+const themeMode=ref(readTheme())
+const dark=computed(()=>resolveDark(themeMode.value,systemDark.value))
+const themeTip=computed(()=>themeLabel(themeMode.value,systemDark.value))
+const page=shallowRef(),menu=ref(false),failed=ref(false)
 const dialog=ref(),viewer=ref(),active=ref(''),article=ref()
 const key=computed(()=>resolveRoute(index.value,route.value))
 const pos=computed(()=>index.value.list.findIndex(d=>d.key===key.value))
@@ -65,10 +72,16 @@ const crumbs=computed(()=>{
  const parts=group.value?.key?group.value.key.split('/'):current.value?.key.split('/').slice(0,-1)||[]
  return parts.map((_,i)=>groups.value.get(parts.slice(0,i+1).join('/')))
 })
-watch(dark,v=>{
- document.documentElement.classList.toggle('dark',v)
- try{localStorage.theme=v?'dark':'light'}catch{}
-})
+scheme.addEventListener('change',e=>{systemDark.value=e.matches})
+watch(dark,v=>{document.documentElement.classList.toggle('dark',v)},{immediate:true})
+function cycleTheme(){
+ const next=nextTheme(themeMode.value,systemDark.value)
+ themeMode.value=next
+ try{
+  if(next==='system')localStorage.removeItem('theme')
+  else localStorage.theme=next
+ }catch{}
+}
 const get=async url=>{const r=await fetch(url);if(!r.ok)throw Error(r.status);return r.json()}
 function open(){if(!document.querySelector('.viewer[open]'))dialog.value.open()}
 function highlight(){
@@ -186,6 +199,7 @@ onMounted(()=>{
  navigate(location.href,'initial',history.state?.y)
  setTimeout(poll,2000)
  window.addEventListener('popstate',e=>navigate(location.href,'pop',e.state?.y))
+ window.addEventListener('storage',e=>{if(e.key==='theme'||e.key===null)themeMode.value=parseTheme(e.newValue)})
  document.addEventListener('click',event=>{
   const inside=event.target.closest?.('header details[open]')
   if(!inside||event.target.closest('a'))closeLinks()
@@ -255,7 +269,7 @@ function loadImage(event){
 </details>
 </template>
 <button class="search" aria-label="搜索笔记" @click="open"><Search/><span>搜索笔记</span><kbd>Ctrl K</kbd></button>
-<button class="theme" aria-label="切换主题" @click="dark=!dark"><Sun v-if="dark"/><Moon v-else/></button>
+<button class="theme" :aria-label="themeTip" :title="themeTip" @click="cycleTheme"><SunMoon v-if="themeMode==='system'"/><Moon v-else-if="themeMode==='dark'"/><Sun v-else/></button>
 </div></header>
 <div v-if="pending" class="progress" aria-hidden="true"></div>
 <div v-if="failed" class="error" role="status">加载失败，正在重试…</div>
