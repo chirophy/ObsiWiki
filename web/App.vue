@@ -17,7 +17,7 @@ const readTheme=()=>{try{return parseTheme(localStorage.theme)}catch{return 'sys
 const themeMode=ref(readTheme())
 const dark=computed(()=>resolveDark(themeMode.value,systemDark.value))
 const themeTip=computed(()=>themeLabel(themeMode.value,systemDark.value))
-const page=shallowRef(),menu=ref(false),failed=ref(false)
+const page=shallowRef(),menu=ref(false),tocOpen=ref(false),failed=ref(false)
 const dialog=ref(),viewer=ref(),active=ref(''),article=ref()
 const key=computed(()=>resolveRoute(index.value,route.value))
 const pos=computed(()=>index.value.list.findIndex(d=>d.key===key.value))
@@ -83,7 +83,8 @@ function cycleTheme(){
  }catch{}
 }
 const get=async url=>{const r=await fetch(url);if(!r.ok)throw Error(r.status);return r.json()}
-function open(){if(!document.querySelector('.viewer[open]'))dialog.value.open()}
+function open(initial){if(!document.querySelector('.viewer[open]'))dialog.value.open(initial)}
+const readMinutes=n=>n?.words?Math.max(1,Math.round(n.words/300)):0
 function highlight(){
 
  active.value=(toc.value.filter(h=>document.getElementById(h.id)?.getBoundingClientRect().top<140).pop()||toc.value[0])?.id
@@ -125,7 +126,7 @@ async function navigate(href,mode='push',y){
  const moving=mode==='push'||mode==='pop'
  retry=null;pending.value=true;failed.value=false
  transition?.skipTransition()
- if(moving){dialog.value.close();viewer.value.close();menu.value=false;closeLinks()}
+ if(moving){dialog.value.close();viewer.value.close();menu.value=false;tocOpen.value=false;closeLinks()}
  try{
   const x=mode==='refresh'||!index.value.version||failedIndex?await get('/api/index'):index.value
   if(token!==serial)return
@@ -182,22 +183,36 @@ async function navigate(href,mode='push',y){
   if(token===serial){console.error(e);failedIndex=true;failed.value=true;retry=[href,mode,y]}
  }finally{if(token===serial)pending.value=false}
 }
+let pollTimer,pollDelay=2000
+function schedulePoll(ms=pollDelay){
+ clearTimeout(pollTimer)
+ if(document.hidden)return
+ pollTimer=setTimeout(poll,ms)
+}
 async function poll(){
  const token=serial
  try{
-  if(pending.value)return
-  if(retry){await navigate(...retry);return}
+  if(document.hidden)return
+  if(pending.value){schedulePoll(2000);return}
+  if(retry){await navigate(...retry);pollDelay=2000;schedulePoll(2000);return}
   const v=await get('/api/version')
   if(token!==serial)return
+  pollDelay=2000
   if(index.value.version!==v)await navigate(location.href,'refresh')
   else failed.value=false
- }catch{if(token===serial)failed.value=true}
- finally{setTimeout(poll,2000)}
+ }catch{
+  if(token===serial){failed.value=true;pollDelay=Math.min(30000,pollDelay*2)}
+ }
+ finally{schedulePoll()}
 }
 onMounted(()=>{
  history.scrollRestoration='manual'
  navigate(location.href,'initial',history.state?.y)
- setTimeout(poll,2000)
+ schedulePoll(2000)
+ document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)clearTimeout(pollTimer)
+  else schedulePoll(0)
+ })
  window.addEventListener('popstate',e=>navigate(location.href,'pop',e.state?.y))
  window.addEventListener('storage',e=>{if(e.key==='theme'||e.key===null)themeMode.value=parseTheme(e.newValue)})
  document.addEventListener('click',event=>{
@@ -223,6 +238,7 @@ onMounted(()=>{
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();open()}
   if(e.key==='Escape'){
    menu.value=false
+   tocOpen.value=false
    openMenu()?.querySelector('summary').focus()
    closeLinks()
   }
@@ -302,14 +318,14 @@ function loadImage(event){
 <footer><span>Powered by ObsiWiki</span><span>Markdown · Obsidian</span></footer>
 </main>
 <div v-else class="layout">
-<div class="shade" v-if="menu" @click="menu=false"></div>
+<div class="shade" v-if="menu||tocOpen" @click="menu=false;tocOpen=false"></div>
 <nav :class="{show:menu}">
 <a href="/" class="back"><ArrowLeft/>返回首页</a>
 <a href="/wiki" class="label" :class="{selected:group===folders}">知识库总览 <span>{{index.list.length}}</span></a>
 <Tree :group="folders" :current="key||group?.key"/>
 </nav>
 <main class="reader" tabindex="-1">
-<div class="crumb"><a href="/wiki">知识库</a><template v-for="part in crumbs" :key="part.key"><ChevronRight/><a :href="part.route">{{part.title}}</a></template><button v-if="current?.permalink" class="permalink" @click="copyPermanent"><Link2/>{{copyLabel}}</button></div>
+<div class="crumb"><a href="/wiki">知识库</a><template v-for="part in crumbs" :key="part.key"><ChevronRight/><a :href="part.route">{{part.title}}</a></template><div class="crumb-actions"><button v-if="toc.length" class="toc-btn" aria-label="本页目录" @click="tocOpen=!tocOpen"><List/><span>目录</span></button><button v-if="current?.permalink" class="permalink" @click="copyPermanent"><Link2/>{{copyLabel}}</button></div></div>
 <section v-if="group" class="overview">
 <h1><component :is="icon(group)"/>{{group.title}}</h1>
 <p>{{group.count}} 篇笔记 · {{group.children.filter(n=>n.children).length}} 个子分类</p>
@@ -324,6 +340,11 @@ function loadImage(event){
 </section>
 <template v-else>
 <h1>{{current?.title||(index.version?(overview?'分类已移动或暂无公开笔记':index.list.length?'笔记已移动或未发布':'暂无公开笔记'):'正在加载…')}}</h1>
+<div v-if="current&&(dateText(current)||current.words||current.tags?.length)" class="meta">
+ <span v-if="dateText(current)">更新于 {{dateText(current)}}</span>
+ <span v-if="current.words">{{current.words}} 字 · 约 {{readMinutes(current)}} 分钟</span>
+ <div v-if="current.tags?.length" class="tags"><button v-for="t in current.tags" :key="t" class="tag" type="button" @click="open('#'+t)">#{{t}}</button></div>
+</div>
 <article ref="article" @click="loadImage" @keydown="previewKey" v-html="page?.html"></article>
 <section v-if="related.length" class="related" aria-label="关联笔记">
  <section v-for="section in related" :key="section.title">
@@ -336,8 +357,8 @@ function loadImage(event){
 <div class="pager" v-if="pos>=0"><template v-for="dir in [-1,1]"><a v-if="index.list[pos+dir]" :class="{next:dir>0}" :href="url(index.list[pos+dir].key)"><small>{{dir<0?'← 上一篇':'下一篇 →'}}</small>{{index.list[pos+dir].title}}</a></template></div>
 </template>
 </main>
-<aside v-if="toc.length"><div class="label"><List/>本页目录</div>
-<a v-for="h in toc" :class="{indent:h.level>2,active:h.id===active}" :href="'#'+encodeURIComponent(h.id)">{{h.title}}</a></aside>
+<aside v-if="toc.length" :class="{show:tocOpen}"><div class="label"><List/>本页目录</div>
+<a v-for="h in toc" :class="['lvl-'+Math.min(h.level,4),{indent:h.level>2,active:h.id===active}]" :href="'#'+encodeURIComponent(h.id)" @click="tocOpen=false">{{h.title}}</a></aside>
 </div>
 <SearchDialog ref="dialog" :url="url" @choose="navigate"/>
 <Lightbox ref="viewer"/>

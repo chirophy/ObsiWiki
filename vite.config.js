@@ -17,4 +17,20 @@ function pinyinDictionary(){
   this.emitFile({type:'asset',fileName:'assets/pinyin-license.txt',source:readFileSync('node_modules/pinyin-pro/LICENSE')})
  }}
 }
-export default defineConfig({plugins:[vue(),pinyinDictionary()],server:{proxy:{'/api':'http://127.0.0.1:8138','/asset':'http://127.0.0.1:8138'}}})
+export default defineConfig({
+ plugins:[vue(),pinyinDictionary()],
+ build:{
+  rollupOptions:{
+   output:{
+    manualChunks(id){
+     if(!id.includes('node_modules'))return
+     if(id.includes('highlight.js'))return 'hljs'
+     if(id.includes('katex'))return 'katex'
+     if(id.includes('markdown-it'))return 'markdown'
+     if(id.includes('vue')||id.includes('@lucide'))return 'vendor'
+    }
+   }
+  }
+ },
+ server:{proxy:{'/api':'http://127.0.0.1:8138','/asset':'http://127.0.0.1:8138'}}
+})

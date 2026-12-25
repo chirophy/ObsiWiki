@@ -1,23 +1,30 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"gopkg.in/yaml.v3"
+	"html"
 	"io"
 	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
+	"unicode"
 )
 
 //go:embed dist
@@ -25,6 +32,8 @@ var static embed.FS
 
 type Note struct {
 	Links                                       []string `json:"links,omitempty"`
+	Tags                                        []string `json:"tags,omitempty"`
+	Words                                       int      `json:"words,omitempty"`
 	doc                                         documentLinks
 	id                                          string
 	Permalink                                   string `json:"permalink,omitempty"`
@@ -39,6 +48,7 @@ type Note struct {
 	date                                        int64
 	compact, text                               string
 	searchTitle, searchPath, spelling, initials string
+	searchTags                                  []string
 }
 type Stamp struct{ Size, Time int64 }
 type Index struct {
@@ -79,6 +89,7 @@ func parseDocument(key string, raw []byte) (*Note, bool) {
 	body := strings.ReplaceAll(strings.TrimPrefix(string(raw), "\ufeff"), "\r\n", "\n")
 	var meta struct {
 		ID      yaml.Node `yaml:"id"`
+		Tags    yaml.Node `yaml:"tags"`
 		Title   string
 		Order   *int
 		Slug    string
@@ -142,12 +153,132 @@ func parseDocument(key string, raw []byte) (*Note, bool) {
 	}
 	full, short := searchSpelling(title)
 	compact := strings.Join(strings.Fields(body), " ")
+	doc := extractLinks(body)
+	tags, searchTags := mergeTags(parseYAMLTags(meta.Tags), doc.tags)
 	return &Note{
 		id: id, Key: key, Title: title, Body: body, Order: meta.Order,
+		Tags: tags, Words: countWords(compact), searchTags: searchTags,
 		slug: meta.Slug, date: date, Recent: recent,
 		searchTitle: strings.ToLower(title), searchPath: strings.ToLower(key),
-		spelling: full, initials: short, compact: compact, text: strings.ToLower(compact), doc: extractLinks(body),
+		spelling: full, initials: short, compact: compact, text: strings.ToLower(compact), doc: doc,
 	}, false
+}
+
+func parseYAMLTags(node yaml.Node) []string {
+	var out []string
+	switch node.Kind {
+	case yaml.SequenceNode:
+		for _, item := range node.Content {
+			if item.Kind == yaml.ScalarNode && item.Tag != "!!null" {
+				out = append(out, item.Value)
+			}
+		}
+	case yaml.ScalarNode:
+		if node.Tag != "!!null" {
+			for _, part := range strings.FieldsFunc(node.Value, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+				out = append(out, part)
+			}
+		}
+	}
+	return out
+}
+
+func mergeTags(groups ...[]string) ([]string, []string) {
+	seen := map[string]bool{}
+	var display, lower []string
+	for _, group := range groups {
+		for _, raw := range group {
+			tag := strings.Trim(strings.TrimPrefix(strings.TrimSpace(raw), "#"), "/")
+			if tag == "" {
+				continue
+			}
+			key := strings.ToLower(tag)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			display = append(display, tag)
+			lower = append(lower, key)
+		}
+	}
+	return display, lower
+}
+
+func countWords(compact string) int {
+	total := 0
+	for _, field := range strings.Fields(compact) {
+		if strings.HasPrefix(field, "http://") || strings.HasPrefix(field, "https://") {
+			continue
+		}
+		inWord := false
+		for _, r := range field {
+			if unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul) {
+				if inWord {
+					total++
+					inWord = false
+				}
+				total++
+			} else if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				inWord = true
+			} else if inWord {
+				total++
+				inWord = false
+			}
+		}
+		if inWord {
+			total++
+		}
+	}
+	return total
+}
+
+func excerpt(compact string, limit int) string {
+	if compact == "" || limit <= 0 {
+		return ""
+	}
+	runes := 0
+	for i := range compact {
+		if runes == limit {
+			return strings.TrimSpace(compact[:i]) + "…"
+		}
+		runes++
+	}
+	return compact
+}
+
+func etagMatches(header, etag string) bool {
+	if header == "" {
+		return false
+	}
+	for _, part := range strings.Split(header, ",") {
+		token := strings.TrimSpace(part)
+		if token == "*" || token == etag || strings.TrimPrefix(token, "W/") == etag {
+			return true
+		}
+	}
+	return false
+}
+
+func renderPageHTML(tpl []byte, title, desc, ogType string) []byte {
+	t := html.EscapeString(title)
+	var b strings.Builder
+	b.WriteString("<title>")
+	b.WriteString(t)
+	b.WriteString("</title>")
+	if d := strings.TrimSpace(desc); d != "" {
+		ed := html.EscapeString(d)
+		b.WriteString("\n  <meta name=\"description\" content=\"")
+		b.WriteString(ed)
+		b.WriteString("\">\n  <meta property=\"og:description\" content=\"")
+		b.WriteString(ed)
+		b.WriteString("\">")
+	}
+	b.WriteString("\n  <meta property=\"og:title\" content=\"")
+	b.WriteString(t)
+	b.WriteString("\">\n  <meta property=\"og:type\" content=\"")
+	b.WriteString(html.EscapeString(ogType))
+	b.WriteString("\">")
+	return bytes.Replace(tpl, []byte("<title>ObsiWiki</title>"), []byte(b.String()), 1)
 }
 
 type homeSettings struct {
@@ -501,10 +632,32 @@ next:
 	for _, n := range x.List {
 		rank := 0
 		for _, word := range words {
+			if strings.HasPrefix(word, "#") && len(word) > 1 {
+				want := strings.TrimPrefix(word, "#")
+				matched := false
+				for _, t := range n.searchTags {
+					if t == want || strings.HasPrefix(t, want+"/") {
+						matched = true
+						break
+					}
+				}
+				if !matched {
+					continue next
+				}
+				rank = max(rank, 1)
+				continue
+			}
+			tagMatch := false
+			for _, t := range n.searchTags {
+				if strings.Contains(t, word) {
+					tagMatch = true
+					break
+				}
+			}
 			switch {
 			case strings.Contains(n.searchTitle, word):
 				rank = max(rank, 1)
-			case len(word) >= 2 && (strings.Contains(n.spelling, word) || strings.Contains(n.initials, word)):
+			case tagMatch || (len(word) >= 2 && (strings.Contains(n.spelling, word) || strings.Contains(n.initials, word))):
 				rank = max(rank, 2)
 			case strings.Contains(n.searchPath, word):
 				rank = max(rank, 3)
@@ -546,7 +699,20 @@ func (w *Wiki) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	key := r.URL.Query().Get("note")
 	reply := func(v any) { h.Set("Content-Type", "application/json; charset=utf-8"); json.NewEncoder(rw).Encode(v) }
 	switch r.URL.Path {
+	case "/healthz":
+		h.Set("Content-Type", "text/plain; charset=utf-8")
+		rw.Write([]byte("ok\n"))
+	case "/favicon.ico":
+		h.Set("Cache-Control", "public,max-age=86400")
+		http.Redirect(rw, r, "/assets/obsiwiki-v1.svg", http.StatusFound)
 	case "/api/index":
+		etag := fmt.Sprintf("\"%d\"", x.Version)
+		h.Set("Cache-Control", "no-cache")
+		h.Set("ETag", etag)
+		if etagMatches(r.Header.Get("If-None-Match"), etag) {
+			rw.WriteHeader(http.StatusNotModified)
+			return
+		}
 		reply(x)
 	case "/api/version":
 		reply(x.Version)
@@ -589,6 +755,8 @@ func (w *Wiki) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	default:
 		if r.URL.Path == "/" || r.URL.Path == "/wiki" || strings.HasPrefix(r.URL.Path, "/wiki/") {
 			h.Set("Content-Type", "text/html; charset=utf-8")
+			var pageNote *Note
+			var folderName string
 			if r.URL.Path == "/" || r.URL.Path == "/wiki" || r.URL.Path == "/wiki/" {
 				q := r.URL.Query()
 				target := ""
@@ -598,10 +766,14 @@ func (w *Wiki) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 						n = x.notes[x.Aliases[pathFor(key)]]
 					}
 					if n != nil {
+						pageNote = n
 						target = n.Route
 					}
-				} else if folder := x.Folders[q.Get("folder")]; folder != "" && key == "" && r.URL.Path != "/" {
-					target = wikiURL(folder)
+				} else if f := q.Get("folder"); f != "" && key == "" && r.URL.Path != "/" {
+					folderName = path.Base(strings.Trim(f, "/"))
+					if folder := x.Folders[f]; folder != "" {
+						target = wikiURL(folder)
+					}
 				}
 				if x.Redirect && target != "" {
 					q.Del("note")
@@ -619,6 +791,10 @@ func (w *Wiki) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 				if n == nil {
 					n = x.notes[x.Aliases[slug]]
 				}
+				pageNote = n
+				if fk := x.folderKeys[slug]; fk != "" {
+					folderName = path.Base(fk)
+				}
 				if x.Redirect && n != nil && slug != "" && wikiURL(slug) != n.Route {
 					target := n.Route
 					if r.URL.RawQuery != "" {
@@ -631,8 +807,19 @@ func (w *Wiki) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 					rw.WriteHeader(404)
 				}
 			}
+			title, desc, ogType := x.Site, x.Home.Subtitle, "website"
+			if desc == "" {
+				desc = "在这里，翻阅笔记，串联知识。"
+			}
+			if pageNote != nil {
+				title = pageNote.Title + " · " + x.Site
+				desc = excerpt(pageNote.compact, 140)
+				ogType = "article"
+			} else if folderName != "" {
+				title = folderName + " · " + x.Site
+			}
 			b, _ := static.ReadFile("dist/index.html")
-			rw.Write(b)
+			rw.Write(renderPageHTML(b, title, desc, ogType))
 			return
 		}
 		if !strings.HasPrefix(r.URL.Path, "/assets/") {
@@ -673,10 +860,19 @@ func main() {
 		}
 		return
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	go func() {
-		for range time.Tick(2 * time.Second) {
-			if err := w.scan(); err != nil {
-				log.Println(err)
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := w.scan(); err != nil {
+					log.Println(err)
+				}
 			}
 		}
 	}()
@@ -690,5 +886,23 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    64 << 10,
 	}
-	log.Fatal(s.ListenAndServe())
+	errCh := make(chan error, 1)
+	go func() {
+		if err := s.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+	select {
+	case err := <-errCh:
+		if err != nil {
+			log.Fatal(err)
+		}
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := s.Shutdown(shutdownCtx); err != nil {
+			log.Printf("shutdown: %v", err)
+		}
+	}
 }

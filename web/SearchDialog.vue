@@ -52,16 +52,24 @@ function keys(e){
   reveal()
  }
 }
-function open(){box.value.showModal();field.value.select();search()}
+function open(initial){
+ if(typeof initial==='string')query.value=initial
+ box.value.showModal()
+ nextTick(()=>{
+  if(typeof initial==='string')field.value.focus()
+  else field.value.select()
+ })
+ search()
+}
 onUnmounted(cancel)
 defineExpose({open,close:()=>box.value.close(),refresh:()=>{if(box.value.open)search()}})
 </script>
 <template>
 <dialog ref="box" aria-label="搜索笔记" @close="cancel" @click.self="box.close()">
- <div class="bar"><Search/><input ref="field" v-model="query" aria-label="搜索标题、拼音、路径和正文" placeholder="搜索标题、拼音、路径和正文" @keydown="keys"><button aria-label="关闭" @click="box.close()"><X/></button></div>
+ <div class="bar"><Search/><input ref="field" v-model="query" aria-label="搜索标题、拼音、标签和正文" placeholder="搜索标题、拼音、标签（#tag）和正文" @keydown="keys"><button aria-label="关闭" @click="box.close()"><X/></button></div>
  <div class="hits">
   <p v-if="status" role="status">{{status}}</p>
-  <a v-for="(d,i) in hits" :key="d.key" :href="url(d.key)" :class="{chosen:i===selected}" :aria-current="i===selected">
+  <a v-for="(d,i) in hits" :key="d.key" :href="url(d.key)" :class="{chosen:i===selected}" :aria-current="i===selected" @mouseenter="selected=i">
    <strong><Highlight :text="d.title"/></strong><small><Highlight :text="d.key"/></small><Highlight :text="d.snippet"/>
   </a>
  </div>

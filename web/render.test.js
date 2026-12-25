@@ -108,3 +108,49 @@ test('代码块内的嵌入示例不消耗预加载预算，引用块内的 asid
  assert.match(html,/href="\/wiki\?note=b\.md">带参数<\/a>/)
  assert.match(html,/href="#missing">越界<\/a>/)
 })
+
+test('语义 Callout、可折叠 Callout、小节嵌入与代码块语言标签',async()=>{
+ const docs={
+  '主文.md':[
+   '> [!warning]- 注意事项',
+   '> 折叠内容',
+   '',
+   '> [!info]+ 默认展开',
+   '> 展开内容',
+   '',
+   '> [!danger] 危险提示',
+   '> 红色提示',
+   '',
+   '![[来源#第二章]]',
+   '',
+   '```yaml',
+   'port: 8138',
+   '```'
+  ].join('\n'),
+  '来源.md':[
+   '## 第一章',
+   '不要出现的内容',
+   '',
+   '## 第二章',
+   '嵌入正文与公式 $a+b$',
+   '```sh',
+   '# 代码块里的井号不应截断小节',
+   'echo ok',
+   '```',
+   '### 子节保留',
+   '子节正文',
+   '',
+   '## 第三章',
+   '第三章不应出现'
+  ].join('\n')
+ }
+ const list=Object.keys(docs).map(key=>({key}))
+ const {html}=await renderNote({list,images:[]},'主文.md',k=>docs[k])
+ assert.match(html,/<details class="callout callout-warning">\s*<summary class="callout-title">注意事项<\/summary>/)
+ assert.match(html,/<details class="callout callout-info" open="">\s*<summary class="callout-title">默认展开<\/summary>/)
+ assert.match(html,/<blockquote class="callout callout-danger">\s*<div class="callout-title">危险提示<\/div>/)
+ assert.match(html,/class="embed"[\s\S]*嵌入正文与公式[\s\S]*katex[\s\S]*子节正文/)
+ assert.doesNotMatch(html,/不要出现的内容/)
+ assert.doesNotMatch(html,/第三章不应出现/)
+ assert.match(html,/<pre data-lang="yaml"><code class="language-yaml">/)
+})

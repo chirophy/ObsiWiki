@@ -3,11 +3,24 @@ import {bare as emoji} from 'markdown-it-emoji'
 import emojiNames from 'markdown-it-emoji/lib/data/full.mjs'
 
 import hljs from 'highlight.js/lib/common'
-import math from '@vscode/markdown-it-katex'
 
 const md = new MarkdownIt({html:false,linkify:true,highlight:(code,lang)=>
   hljs.getLanguage(lang) ? hljs.highlight(code,{language:lang}).value : ''})
-md.use(math.default || math,{throwOnError:false,trust:false})
+let mathReady=null
+async function ensureMath(){
+  if(!mathReady)mathReady=import('@vscode/markdown-it-katex').then(m=>{
+    const plugin=typeof m.default==='function'?m.default:m.default?.default||m
+    md.use(plugin,{throwOnError:false,trust:false})
+  })
+  await mathReady
+}
+const defaultFence=md.renderer.rules.fence
+md.renderer.rules.fence=(ts,i,o,env,self)=>{
+  const html=defaultFence(ts,i,o,env,self)
+  const lang=ts[i].info.trim().split(/\s+/)[0]
+  if(!lang||!/^[a-zA-Z0-9_+#.-]{1,24}$/.test(lang))return html
+  return html.replace(/^<pre>/,'<pre data-lang="'+esc(lang.toLowerCase())+'">')
+}
 // Keep native table layout. Only the wrapper scrolls when columns need more room.
 md.renderer.rules.table_open=()=>'<div class="table-scroll" tabindex="0" role="region" aria-label="表格"><table>\n'
 md.renderer.rules.table_close=()=>'</table></div>\n'
@@ -131,8 +144,17 @@ md.renderer.rules.wiki=(ts,i,o,env)=>{
   if(!env.notes.has(key))return display
   env.refs.add(key)
   const a='<a href="'+esc(link(env,key,heading))+'">'+display+'</a>'
-  if(embed&&env.notes.get(key).body!=null&&!heading&&env.depth<2&&!env.chain.includes(key)&&env.budget.left-->0)
-    return '<section class="embed">'+a+env.render(key,env.chain,env.budget).html+'</section>'
+  if(embed&&env.notes.get(key).body!=null&&env.depth<2&&!env.chain.includes(key)&&env.budget.left>0){
+    if(!heading){
+      env.budget.left--
+      return '<section class="embed">'+a+env.render(key,env.chain,env.budget).html+'</section>'
+    }
+    const section=extractSection(env.notes.get(key).body,heading)
+    if(section!=null){
+      env.budget.left--
+      return '<section class="embed">'+a+env.renderSnippet(key,section,env.chain,env.budget)+'</section>'
+    }
+  }
   return a
 }
 const safeDataImage=/^data:image\/(?:png|jpe?g|gif|webp|avif);base64,[a-z0-9+/=\s]+$/i
@@ -182,12 +204,91 @@ md.renderer.rules.heading_open=(ts,i,o,env,self)=>{
   }
   return self.renderToken(ts,i,o)
 }
-md.renderer.rules.blockquote_open=(ts,i,o,env,self)=>{
-  const t=ts[i+2]
-  const match=t?.children?.[0]?.content.match(/^\[!([\w-]+)\][+-]?\s*(.*)$/)
-  if(!match)return self.renderToken(ts,i,o)
-  t.children[0].content=''
-  return '<blockquote class="callout"><strong>'+esc(match[2]||match[1])+'</strong>'
+const CALLOUT_KINDS={
+  note:'info',info:'info',abstract:'info',summary:'info',tldr:'info',todo:'info',
+  tip:'tip',hint:'tip',important:'tip',success:'tip',check:'tip',done:'tip',
+  warning:'warning',caution:'warning',attention:'warning',question:'warning',help:'warning',faq:'warning',
+  danger:'danger',error:'danger',fail:'danger',failure:'danger',missing:'danger',bug:'danger',
+  quote:'quote',cite:'quote',example:'quote'
+}
+md.core.ruler.after('imported_notes','callout_blocks',state=>{
+  const blocks=state.tokens
+  for(let i=0;i<blocks.length;i++){
+    if(blocks[i].type!=='blockquote_open')continue
+    let depth=1,close=-1
+    for(let j=i+1;j<blocks.length;j++){
+      if(blocks[j].type==='blockquote_open')depth++
+      else if(blocks[j].type==='blockquote_close'&&--depth===0){close=j;break}
+    }
+    if(close<0||blocks[i+1]?.type!=='paragraph_open'||blocks[i+2]?.type!=='inline')continue
+    const children=blocks[i+2].children
+    const first=children?.[0]
+    if(!first||first.type!=='text')continue
+    const match=first.content.match(/^\[!([\w-]+)\]([+-])?(?:[ \t]+([^\n]*))?$/)
+    if(!match)continue
+    const kind=CALLOUT_KINDS[match[1].toLowerCase()]||'info'
+    const fold=match[2]||''
+    const title=(match[3]||'').trim()||match[1]
+    if(children.length===1){
+      blocks.splice(i+1,3)
+      close-=3
+    }else if(children[1]?.type==='softbreak'){
+      children.splice(0,2)
+    }else{
+      first.content=''
+    }
+    const header=new state.Token('callout_title',fold?'summary':'div',0)
+    header.meta={title,fold:!!fold}
+    blocks[i].attrSet('class','callout callout-'+kind)
+    if(fold){
+      blocks[i].tag='details'
+      if(fold==='+')blocks[i].attrSet('open','')
+      blocks[close].tag='details'
+    }
+    blocks.splice(i+1,0,header)
+  }
+})
+md.renderer.rules.callout_title=(ts,i)=>{
+  const {title,fold}=ts[i].meta
+  return fold?'<summary class="callout-title">'+esc(title)+'</summary>':'<div class="callout-title">'+esc(title)+'</div>'
+}
+function headingPlainText(raw){
+  return raw
+    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g,'$2')
+    .replace(/\[\[([^\]#]+)(?:#[^\]]+)?\]\]/g,(_,p)=>p.split('/').pop())
+    .replace(/\[([^\]]+)\]\([^)]*\)/g,'$1')
+    .replace(/[`*_~]/g,'')
+    .trim()
+}
+export function extractSection(body,heading){
+  const target=heading.trim().replace(/\s+/g,'-')
+  if(!target)return null
+  const lines=body.replace(/\r\n/g,'\n').split('\n')
+  const counts=new Map()
+  let fence=null,start=-1,level=0
+  for(let i=0;i<lines.length;i++){
+    const line=lines[i]
+    const fm=line.match(/^\s*(`{3,}|~{3,})/)
+    if(fm){
+      if(!fence)fence={ch:fm[1][0],len:fm[1].length}
+      else if(fm[1][0]===fence.ch&&fm[1].length>=fence.len&&/^\s*[`~]+\s*$/.test(line))fence=null
+      continue
+    }
+    if(fence)continue
+    const hm=line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/)
+    if(!hm)continue
+    const hLevel=hm[1].length
+    if(start>=0){
+      if(hLevel<=level)return lines.slice(start,i).join('\n').trim()
+      continue
+    }
+    const base=headingPlainText(hm[2]).replace(/\s+/g,'-')
+    const n=counts.get(base)||0
+    counts.set(base,n+1)
+    const id=base+(n?'-'+n:'')
+    if(id===target){start=i;level=hLevel}
+  }
+  return start>=0?lines.slice(start).join('\n').trim():null
 }
 export async function renderNote(index,key,read){
   const notes=new Map(index.list.map(d=>[d.key,{...d}]))
@@ -219,11 +320,15 @@ export async function renderNote(index,key,read){
     return (!name.startsWith('/')&&rel&&(notes.has(rel)||assets.has(rel))?rel:null)||
       (notes.has(k)||assets.has(k)?k:lookup.get(norm(k)))
   }
+  function renderSnippet(key,body,parents,budget){
+    const env={depth:parents.length,chain:[...parents,key],budget,render,renderSnippet,key,notes,find,toc:[],ids:new Map(),refs:new Set()}
+    return md.render(body,env)
+  }
   function render(key,parents=[],budget={left:16}){
     if(!parents.length&&pages.has(key))return pages.get(key)
     const doc=notes.get(key)
     if(!doc)return
-    const env={depth:parents.length,chain:[...parents,key],budget,render,key,notes,find,toc:[],ids:new Map(),refs:new Set()}
+    const env={depth:parents.length,chain:[...parents,key],budget,render,renderSnippet,key,notes,find,toc:[],ids:new Map(),refs:new Set()}
     const html=md.render(doc.body,env)
     const page={html,toc:env.toc,refs:[...env.refs]}
     if(!parents.length)pages.set(key,page)
@@ -237,8 +342,8 @@ export async function renderNote(index,key,read){
       for(const child of token.children){
         if(child.type!=='wiki'||!child.meta?.embed)continue
         const [raw]=child.meta.value.split('|')
-        const [name,heading]=raw.split('#')
-        if(name&&!heading)targets.push(name)
+        const [name]=raw.split('#')
+        if(name)targets.push(name)
       }
     }
     return targets
@@ -253,6 +358,7 @@ export async function renderNote(index,key,read){
     }
   }
   await fetchNote(key,0)
+  if([...notes.values()].some(d=>d.body?.includes('$')))await ensureMath()
   return render(key)
 }
 

@@ -722,3 +722,86 @@ func TestSecurityAndEdgeRegressions(t *testing.T) {
 		t.Fatal("expected error on unclosed front matter")
 	}
 }
+
+func TestHealthzETagSSRAndTags(t *testing.T) {
+	w := makeVault(t, map[string]string{
+		".obsiwiki.yaml": "banner: {title: MyWiki}\nhome: {subtitle: 首页简介}\n",
+		"运维/Docker.md":   "---\ntitle: Docker <部署>\ntags: [Docker, homelab/server]\n---\n正文包含 #docker #网络/路由 #123 `#code` 和 https://example.com#frag\n\n```sh\n#not-a-tag\n```\n",
+		"纯文.md":          "---\ntags: \"note, 阅读\"\n---\n你好 world 2026 https://example.com/a/b/c",
+	})
+
+	// 1. /healthz and /favicon.ico
+	rrHealth := httptest.NewRecorder()
+	w.ServeHTTP(rrHealth, httptest.NewRequest("GET", "/healthz", nil))
+	if rrHealth.Code != 200 || rrHealth.Body.String() != "ok\n" {
+		t.Fatalf("unexpected /healthz: %d %q", rrHealth.Code, rrHealth.Body.String())
+	}
+	rrFav := httptest.NewRecorder()
+	w.ServeHTTP(rrFav, httptest.NewRequest("GET", "/favicon.ico", nil))
+	if rrFav.Code != 302 || rrFav.Header().Get("Location") != "/assets/obsiwiki-v1.svg" {
+		t.Fatalf("unexpected /favicon.ico: %d %v", rrFav.Code, rrFav.Header())
+	}
+
+	// 2. /api/index ETag & 304 Not Modified
+	rrIdx := httptest.NewRecorder()
+	w.ServeHTTP(rrIdx, httptest.NewRequest("GET", "/api/index", nil))
+	etag := rrIdx.Header().Get("ETag")
+	if rrIdx.Code != 200 || etag == "" || rrIdx.Header().Get("Cache-Control") != "no-cache" {
+		t.Fatalf("missing ETag headers: %d %v", rrIdx.Code, rrIdx.Header())
+	}
+	for _, headerVal := range []string{etag, "W/" + etag} {
+		req304 := httptest.NewRequest("GET", "/api/index", nil)
+		req304.Header.Set("If-None-Match", headerVal)
+		rr304 := httptest.NewRecorder()
+		w.ServeHTTP(rr304, req304)
+		if rr304.Code != 304 || rr304.Body.Len() != 0 {
+			t.Fatalf("expected 304 for %s, got %d (%d bytes)", headerVal, rr304.Code, rr304.Body.Len())
+		}
+	}
+
+	// 3. SSR <title> & OpenGraph metadata with escaping
+	rrNote := httptest.NewRecorder()
+	w.ServeHTTP(rrNote, httptest.NewRequest("GET", "/wiki/%E8%BF%90%E7%BB%B4/Docker", nil))
+	body := rrNote.Body.String()
+	for _, want := range []string{
+		"<title>Docker &lt;部署&gt; · MyWiki</title>",
+		`property="og:title" content="Docker &lt;部署&gt; · MyWiki"`,
+		`property="og:type" content="article"`,
+		`name="description"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing SSR meta %q in:\n%s", want, body)
+		}
+	}
+	rrHome := httptest.NewRecorder()
+	w.ServeHTTP(rrHome, httptest.NewRequest("GET", "/", nil))
+	if !strings.Contains(rrHome.Body.String(), "<title>MyWiki</title>") || !strings.Contains(rrHome.Body.String(), "首页简介") {
+		t.Fatalf("unexpected home SSR meta: %s", rrHome.Body.String())
+	}
+
+	// 4. Tags (frontmatter + inline, ignoring code/digits/URLs) and word count
+	x := w.current.Load()
+	dockerNote := x.notes["运维/Docker.md"]
+	wantTags := []string{"Docker", "homelab/server", "网络/路由"}
+	if strings.Join(dockerNote.Tags, ",") != strings.Join(wantTags, ",") {
+		t.Fatalf("unexpected tags: got %v, want %v", dockerNote.Tags, wantTags)
+	}
+	plain := x.notes["纯文.md"]
+	if strings.Join(plain.Tags, ",") != "note,阅读" {
+		t.Fatalf("unexpected scalar tags: %v", plain.Tags)
+	}
+	if plain.Words != 4 { // 你 + 好 + world + 2026 (URL skipped)
+		t.Fatalf("unexpected word count: got %d, want 4", plain.Words)
+	}
+
+	// 5. Tag search (#prefix and nested tag)
+	if hits := x.search("#homelab"); len(hits) != 1 || hits[0]["key"] != "运维/Docker.md" {
+		t.Fatalf("nested tag search failed: %v", hits)
+	}
+	if hits := x.search("#网络/路由"); len(hits) != 1 || hits[0]["key"] != "运维/Docker.md" {
+		t.Fatalf("cjk tag search failed: %v", hits)
+	}
+	if hits := x.search("#not-a-tag"); len(hits) != 0 {
+		t.Fatalf("code block tag should not match: %v", hits)
+	}
+}

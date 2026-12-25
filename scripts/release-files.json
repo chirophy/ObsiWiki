@@ -52,6 +52,7 @@
   "scripts/performance.py": null,
   "scripts/release-files.json": null,
   "scripts/release.py": null,
+  "scripts/sync_github.py": null,
   "vite.config.js": null,
   "web/App.vue": null,
   "web/Landscape.vue": null,

@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
@@ -82,6 +84,51 @@ type reference struct {
 type documentLinks struct {
 	refs     []reference
 	headings map[string]bool
+	tags     []string
+}
+
+func isTagBoundary(r rune) bool {
+	return !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '/' || r == '#' || r == '&')
+}
+
+func isTagChar(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-' || r == '/'
+}
+
+func scanInlineTags(src []byte, seg text.Segment, out *[]string) {
+	chunk := src[seg.Start:seg.Stop]
+	for i := 0; i < len(chunk); {
+		if chunk[i] != '#' {
+			_, sz := utf8.DecodeRune(chunk[i:])
+			i += sz
+			continue
+		}
+		abs := seg.Start + i
+		if abs > 0 {
+			prev, _ := utf8.DecodeLastRune(src[:abs])
+			if !isTagBoundary(prev) {
+				i++
+				continue
+			}
+		}
+		j := i + 1
+		hasNonDigit := false
+		for j < len(chunk) {
+			r, sz := utf8.DecodeRune(chunk[j:])
+			if !isTagChar(r) {
+				break
+			}
+			if !unicode.IsDigit(r) {
+				hasNonDigit = true
+			}
+			j += sz
+		}
+		tag := strings.Trim(string(chunk[i+1:j]), "/")
+		if tag != "" && hasNonDigit {
+			*out = append(*out, tag)
+		}
+		i = j
+	}
 }
 
 func headingID(s string) string { return strings.Join(strings.Fields(s), "-") }
@@ -118,14 +165,20 @@ func extractLinks(body string) documentLinks {
 			return ast.WalkContinue, nil
 		}
 		switch n := node.(type) {
+		case *ast.CodeBlock, *ast.FencedCodeBlock, *ast.CodeSpan:
+			return ast.WalkSkipChildren, nil
 		case *ast.Link:
 			_, wiki := n.AttributeString("wiki")
 			doc.refs = append(doc.refs, reference{raw: string(n.Destination), wiki: wiki})
+			return ast.WalkSkipChildren, nil
 		case *ast.Image:
 			doc.refs = append(doc.refs, reference{raw: string(n.Destination), image: true})
 			return ast.WalkSkipChildren, nil
 		case *ast.AutoLink:
 			doc.refs = append(doc.refs, reference{raw: string(n.URL(src))})
+			return ast.WalkSkipChildren, nil
+		case *ast.Text:
+			scanInlineTags(src, n.Segment, &doc.tags)
 		case *ast.Heading:
 			id := headingID(headingText(n, src))
 			count := counts[id]
