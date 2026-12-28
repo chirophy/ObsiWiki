@@ -16,7 +16,7 @@ const systemDark=ref(scheme.matches)
 const readTheme=()=>{try{return parseTheme(localStorage.theme)}catch{return 'system'}}
 const themeMode=ref(readTheme())
 const dark=computed(()=>resolveDark(themeMode.value,systemDark.value))
-const themeTip=computed(()=>themeLabel(themeMode.value,systemDark.value))
+const themeTip=computed(()=>themeLabel(themeMode.value))
 const page=shallowRef(),menu=ref(false),tocOpen=ref(false),failed=ref(false)
 const dialog=ref(),viewer=ref(),active=ref(''),article=ref()
 const key=computed(()=>resolveRoute(index.value,route.value))
@@ -75,7 +75,7 @@ const crumbs=computed(()=>{
 scheme.addEventListener('change',e=>{systemDark.value=e.matches})
 watch(dark,v=>{document.documentElement.classList.toggle('dark',v)},{immediate:true})
 function cycleTheme(){
- const next=nextTheme(themeMode.value,systemDark.value)
+ const next=nextTheme(themeMode.value)
  themeMode.value=next
  try{
   if(next==='system')localStorage.removeItem('theme')

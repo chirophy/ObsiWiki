@@ -23,22 +23,18 @@ test('根据主题模式和系统配色解析是否深色',()=>{
  assert.equal(resolveDark('dark',true),true)
 })
 
-test('切换顺序：优先反转当前系统外观，再切回手动，最后恢复跟随系统',()=>{
- // 系统浅色：跟随系统 -> 深色 -> 浅色 -> 跟随系统
- assert.equal(nextTheme('system',false),'dark')
- assert.equal(nextTheme('dark',false),'light')
- assert.equal(nextTheme('light',false),'system')
- // 系统深色：跟随系统 -> 浅色 -> 深色 -> 跟随系统
- assert.equal(nextTheme('system',true),'light')
- assert.equal(nextTheme('light',true),'dark')
- assert.equal(nextTheme('dark',true),'system')
+test('切换顺序固定为：跟随系统 -> 浅色 -> 深色 -> 跟随系统',()=>{
+ assert.equal(nextTheme('system'),'light')
+ assert.equal(nextTheme('light'),'dark')
+ assert.equal(nextTheme('dark'),'system')
+ assert.equal(nextTheme('unknown'),'system')
 })
 
 test('按钮提示文案反映当前模式与下一次切换目标',()=>{
- assert.equal(themeLabel('system',false),'主题：跟随系统（点击切换为深色）')
- assert.equal(themeLabel('system',true),'主题：跟随系统（点击切换为浅色）')
- assert.equal(themeLabel('dark',false),'主题：深色（点击切换为浅色）')
- assert.equal(themeLabel('light',false),'主题：浅色（点击切换为跟随系统）')
+ assert.equal(themeLabel('system'),'主题：跟随系统（点击切换为浅色）')
+ assert.equal(themeLabel('light'),'主题：浅色（点击切换为深色）')
+ assert.equal(themeLabel('dark'),'主题：深色（点击切换为跟随系统）')
+ assert.equal(themeLabel('unknown'),'主题：跟随系统（点击切换为浅色）')
 })
 
 test('首屏 theme-init.js 按存储值或系统配色决定是否添加 dark 类',()=>{
