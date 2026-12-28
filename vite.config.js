@@ -22,6 +22,7 @@ export default defineConfig({
  define:{__APP_VERSION__:JSON.stringify(version)},
  plugins:[vue(),pinyinDictionary()],
  build:{
+  assetsInlineLimit:0,
   rollupOptions:{
    output:{
     manualChunks(id){

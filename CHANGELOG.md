@@ -1,5 +1,15 @@
 # 更新记录
 
+## 1.1.5
+
+- 修复浏览器控制台 KaTeX 内联字体被 CSP 拦截的问题：在 `vite.config.js` 设置 `assetsInlineLimit: 0`，使所有字体均以独立静态文件由 `/assets/` 提供，并在服务端注册 `.woff2`/`.woff`/`.ttf` MIME 类型，保持严格 CSP 不放宽。
+- 新增轻量 `healthcheck` 子命令与容器级 `Dockerfile` `HEALTHCHECK` 支持（适配 `FROM scratch` 镜像，自动探测本机 `/healthz` 且禁用代理与重定向）；补充 `.gitignore` 对 Linux 构建产物 `/wiki` 的忽略，并统一 `TESTING.md` 中的 Node.js 版本说明。
+- 全面安全加固：
+  - `/assets/` 改为先校验合法路径与非目录文件后再由 `http.ServeFileFS` 提供，修复路径穿越、目录列表暴露及 404 响应带 `immutable` 缓存头的问题；补充 `X-Frame-Options: DENY`、CSP `form-action 'none'` 与服务端 `WriteTimeout`。
+  - `/asset` 在打开文件前后校验普通文件属性，防范扫描间隔内的符号链接/非普通文件替换；Front Matter 起始 `---` 允许行尾空白并对 `draft` / `publish` 做大小写不敏感的 Fail-Closed 拦截，防止私密草稿意外公开。
+  - Markdown 链接改为严格协议白名单（放行 `http`/`https`/`mailto`/`tel` 与站内路径，拦截 `smb:`、`ms-msdt:`、`data:` 与畸形 `https:host` 链接及 `#` 锚点图片），限制 KaTeX `maxSize: 100`，消除 `extractSection` 末尾正则回溯隐患；Compose 配置补充 `cap_drop: [ALL]` 与 `no-new-privileges:true`。
+- 从 1.1.4 升级无需转换笔记或改写现有配置，保留原笔记目录及环境变量文件即可。
+
 ## 1.1.4
 
 - 修复超长代码块横向滚动时，右上角「复制」按钮与左上角语言标签随内容一起左右偏移的问题：将二者提升至独立外层 `.code-block` 容器固定显示，仅内部 `<pre>` 负责横向滚动，并同步完善打印隐藏样式。

@@ -2,7 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"io/fs"
+	"net"
+	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -833,5 +837,200 @@ func TestTrustedImageHostsConfig(t *testing.T) {
 	}
 	if !foundWarn {
 		t.Fatalf("expected invalid trusted host warning, got %v", idx.findings)
+	}
+}
+
+func TestNoInlineFontAssets(t *testing.T) {
+	entries, err := fs.ReadDir(static, "dist/assets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cssCount := 0
+	foundSize3Woff2 := false
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, "KaTeX_Size3-Regular-") && strings.HasSuffix(name, ".woff2") {
+			foundSize3Woff2 = true
+		}
+		if !strings.HasSuffix(name, ".css") {
+			continue
+		}
+		cssCount++
+		data, err := static.ReadFile("dist/assets/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lower := strings.ToLower(string(data))
+		if strings.Contains(lower, "data:font/") || strings.Contains(lower, "data:application/font") {
+			t.Fatalf("CSS asset %s contains inlined font data URI blocked by CSP", name)
+		}
+	}
+	if cssCount == 0 {
+		t.Fatal("expected at least one built CSS asset in dist/assets")
+	}
+	if !foundSize3Woff2 {
+		t.Fatal("expected KaTeX_Size3-Regular .woff2 to be emitted as a static asset")
+	}
+}
+
+func TestHealthcheck(t *testing.T) {
+	for _, tc := range []struct {
+		host, port, want string
+	}{
+		{"", "8138", "http://127.0.0.1:8138/healthz"},
+		{"0.0.0.0", "8138", "http://127.0.0.1:8138/healthz"},
+		{"127.0.0.1", "9000", "http://127.0.0.1:9000/healthz"},
+		{"::", "8138", "http://[::1]:8138/healthz"},
+		{"::1", "8138", "http://[::1]:8138/healthz"},
+		{"[::1]", "8138", "http://[::1]:8138/healthz"},
+	} {
+		if got := healthcheckURL(tc.host, tc.port); got != tc.want {
+			t.Fatalf("healthcheckURL(%q, %q) = %q, want %q", tc.host, tc.port, got, tc.want)
+		}
+	}
+
+	hostPort := func(rawURL string) (string, string) {
+		t.Helper()
+		u, err := url.Parse(rawURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, p, err := net.SplitHostPort(u.Host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h, p
+	}
+
+	w := makeVault(t, map[string]string{"a.md": "hello"})
+	okSrv := httptest.NewServer(w)
+	h, p := hostPort(okSrv.URL)
+	if err := runHealthcheck(h, p); err != nil {
+		okSrv.Close()
+		t.Fatalf("expected healthy server to pass healthcheck: %v", err)
+	}
+	okSrv.Close()
+	if err := runHealthcheck(h, p); err == nil {
+		t.Fatal("expected closed server to fail healthcheck")
+	}
+
+	failSrv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		rw.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer failSrv.Close()
+	fh, fp := hostPort(failSrv.URL)
+	if err := runHealthcheck(fh, fp); err == nil {
+		t.Fatal("expected 503 server to fail healthcheck")
+	}
+
+	redirSrv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		http.Redirect(rw, r, "/ok", http.StatusFound)
+	}))
+	defer redirSrv.Close()
+	rh, rp := hostPort(redirSrv.URL)
+	if err := runHealthcheck(rh, rp); err == nil {
+		t.Fatal("expected redirect server to fail healthcheck")
+	}
+}
+
+func TestStaticAssetsSecurityAndHeaders(t *testing.T) {
+	w := makeVault(t, map[string]string{"a.md": "hello"})
+
+	// Traversal out of /assets/, directory listings, and missing assets must return 404 with Cache-Control: no-store.
+	for _, uri := range []string{
+		"/assets/../pinyin.txt",
+		"/assets/../index.html",
+		"/assets/../theme-init.js",
+		"/assets/",
+		"/assets/emoji-v1/",
+		"/assets/emoji-v1",
+		"/assets/does-not-exist.js",
+	} {
+		req := httptest.NewRequest("GET", "/", nil)
+		req.URL.Path = uri
+		rr := httptest.NewRecorder()
+		w.ServeHTTP(rr, req)
+		if rr.Code != http.StatusNotFound {
+			t.Fatalf("%s: expected 404, got %d (%q)", uri, rr.Code, rr.Body.String())
+		}
+		if cc := rr.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Fatalf("%s: expected Cache-Control no-store on 404, got %q", uri, cc)
+		}
+		if xfo := rr.Header().Get("X-Frame-Options"); xfo != "DENY" {
+			t.Fatalf("%s: expected X-Frame-Options DENY, got %q", uri, xfo)
+		}
+		if csp := rr.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'none'") {
+			t.Fatalf("%s: expected form-action 'none' in CSP, got %q", uri, csp)
+		}
+	}
+
+	// Valid static font asset must return 200 with font/woff2 and immutable caching.
+	entries, err := fs.ReadDir(static, "dist/assets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fontAsset string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "KaTeX_Size3-Regular-") && strings.HasSuffix(e.Name(), ".woff2") {
+			fontAsset = "/assets/" + e.Name()
+			break
+		}
+	}
+	if fontAsset == "" {
+		t.Fatal("missing KaTeX_Size3-Regular .woff2 in dist/assets")
+	}
+	rrFont := httptest.NewRecorder()
+	w.ServeHTTP(rrFont, httptest.NewRequest("GET", fontAsset, nil))
+	if rrFont.Code != http.StatusOK || !strings.HasPrefix(rrFont.Header().Get("Content-Type"), "font/woff2") || rrFont.Header().Get("Cache-Control") != "public,max-age=31536000,immutable" {
+		t.Fatalf("unexpected font asset response: %d %v", rrFont.Code, rrFont.Header())
+	}
+}
+
+func TestDraftFrontMatterFailClosedAndAssetTOCTOU(t *testing.T) {
+	w := makeVault(t, map[string]string{
+		"pub.md":           "---\ntitle: Public\n---\nvisible",
+		"space-draft.md":   "---   \ndraft: true\n---\nsecret1",
+		"tab-unpub.md":     "---\t\npublish: false\n---\nsecret2",
+		"cap-draft.md":     "---\nDraft: true\n---\nsecret3",
+		"cap-unpub.md":     "---\nPublish: false\n---\nsecret4",
+		"bad-cap-draft.md": "---\nDraft: \"maybe\"\n---\nsecret5",
+		"pic.png":          "sample-image",
+	})
+	x := w.current.Load()
+	if len(x.List) != 1 || x.List[0].Key != "pub.md" {
+		t.Fatalf("expected only pub.md to be published, got %+v", x.List)
+	}
+	if !x.invalid["bad-cap-draft.md"] {
+		t.Fatal("expected bad-cap-draft.md to be marked invalid")
+	}
+
+	// withID must also recognize opening --- with trailing spaces without duplicating front matter.
+	out, err := withID([]byte("---  \nslug: hello\n---\nbody"), "abc12345")
+	if err != nil || string(out) != "---\nid: abc12345\nslug: hello\n---\nbody" {
+		t.Fatalf("withID trailing-space front matter failed: %q %v", out, err)
+	}
+
+	// TOCTOU: if an indexed image is replaced by a directory or symlink before rescan, /asset must refuse it.
+	picPath := filepath.Join(w.root, "pic.png")
+	if err := os.Remove(picPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(picPath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	rrDir := httptest.NewRecorder()
+	w.ServeHTTP(rrDir, httptest.NewRequest("GET", "/asset?file=pic.png", nil))
+	if rrDir.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 when /asset target becomes a directory, got %d", rrDir.Code)
+	}
+	if err := os.Remove(picPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(w.root, "cap-draft.md"), picPath); err == nil {
+		rrSym := httptest.NewRecorder()
+		w.ServeHTTP(rrSym, httptest.NewRequest("GET", "/asset?file=pic.png", nil))
+		if rrSym.Code != http.StatusNotFound {
+			t.Fatalf("expected 404 when /asset target becomes a symlink, got %d", rrSym.Code)
+		}
 	}
 }

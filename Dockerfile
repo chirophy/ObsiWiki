@@ -22,4 +22,5 @@ COPY --from=server /wiki /wiki
 ENV HOST=0.0.0.0 PORT=8138 VAULT_DIR=/vault
 USER 65532:65532
 EXPOSE 8138
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD ["/wiki", "healthcheck"]
 ENTRYPOINT ["/wiki"]

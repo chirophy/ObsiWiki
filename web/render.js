@@ -10,7 +10,7 @@ let mathReady=null
 async function ensureMath(){
   if(!mathReady)mathReady=import('@vscode/markdown-it-katex').then(m=>{
     const plugin=typeof m.default==='function'?m.default:m.default?.default||m
-    md.use(plugin,{throwOnError:false,trust:false})
+    md.use(plugin,{throwOnError:false,trust:false,maxSize:100})
   })
   await mathReady
 }
@@ -158,6 +158,7 @@ md.renderer.rules.wiki=(ts,i,o,env)=>{
   return a
 }
 const safeDataImage=/^data:image\/(?:png|jpe?g|gif|webp|avif);base64,[a-z0-9+/=\s]+$/i
+const safeLinkProtocol=/^(?:https?:|mailto:|tel:)$/i
 for(const type of ['image','link_open']){
   const original=md.renderer.rules[type]
   md.renderer.rules[type]=(ts,i,o,env,self)=>{
@@ -179,10 +180,21 @@ for(const type of ['image','link_open']){
         return '<a rel="noopener noreferrer" target="_blank" href="'+href+'">'+name+'</a>'
       }catch{return '图片地址不可用'}
     }
+    if(type==='image'&&url.startsWith('#'))return '图片地址不可用'
     if(type==='link_open'&&/^\/wiki(?:[/?#]|$)/.test(url))return self.renderToken(ts,i,o)
-    if(type==='link_open'&&/^(?:https?:)?\/\//i.test(url)){
-      if(!t.attrGet('rel'))t.attrSet('rel','noopener noreferrer')
-      return original?original(ts,i,o,env,self):self.renderToken(ts,i,o)
+    if(type==='link_open'&&/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(url)){
+      try{
+        const u=url.startsWith('//')?new URL(url,'https://localhost'):new URL(url)
+        if(!safeLinkProtocol.test(u.protocol)){t.attrSet(attr,'#missing');return self.renderToken(ts,i,o)}
+        if(u.protocol==='http:'||u.protocol==='https:'){
+          if(!/^(?:https?:)?\/\//i.test(url)||!u.hostname){t.attrSet(attr,'#missing');return self.renderToken(ts,i,o)}
+          if(!t.attrGet('rel'))t.attrSet('rel','noopener noreferrer')
+        }
+        return original?original(ts,i,o,env,self):self.renderToken(ts,i,o)
+      }catch{
+        t.attrSet(attr,'#missing')
+        return self.renderToken(ts,i,o)
+      }
     }
     if(!/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(url)){
       const [pathPart,h]=url.split('#')
@@ -278,14 +290,19 @@ export function extractSection(body,heading){
       continue
     }
     if(fence)continue
-    const hm=line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/)
+    const hm=line.match(/^(#{1,6})\s+(.+)$/)
     if(!hm)continue
+    let hText=hm[2].trimEnd()
+    let end=hText.length
+    while(end>0&&hText[end-1]==='#')end--
+    if(end<hText.length&&(end===0||/\s/.test(hText[end-1])))hText=hText.slice(0,end).trimEnd()
+    if(!hText)continue
     const hLevel=hm[1].length
     if(start>=0){
       if(hLevel<=level)return lines.slice(start,i).join('\n').trim()
       continue
     }
-    const base=headingPlainText(hm[2]).replace(/\s+/g,'-')
+    const base=headingPlainText(hText).replace(/\s+/g,'-')
     const n=counts.get(base)||0
     counts.set(base,n+1)
     const id=base+(n?'-'+n:'')

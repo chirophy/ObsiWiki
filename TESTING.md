@@ -1,6 +1,6 @@
 # 发布前验证
 
-从包含 go.mod 和 package.json 的独立源码副本运行。使用 Node.js 24、npm、Go 1.27、Python 3.12 或更高版本。Docker 验证需要 Docker Compose。只使用 example 或临时库，保持项目目录没有私人配置。不要用 Python 的 `-O` 选项，以保留测试断言。
+从包含 go.mod 和 package.json 的独立源码副本运行。使用 Node.js 24（最低 22.12.0）、npm、Go 1.27、Python 3.12 或更高版本。Docker 验证需要 Docker Compose。只使用 example 或临时库，保持项目目录没有私人配置。不要用 Python 的 `-O` 选项，以保留测试断言。
 
 ## 构建与回归
 
@@ -46,6 +46,7 @@ export WIKI_PATH=./example WIKI_PORT=18481 COMPOSE_PROJECT_NAME=obsiwiki-test
 docker compose config --quiet
 docker compose up -d --build
 docker compose exec -T obsiwiki /wiki check
+docker compose exec -T obsiwiki /wiki healthcheck
 curl -fsS http://127.0.0.1:18481/api/index
 docker compose restart obsiwiki
 curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:18481/api/version

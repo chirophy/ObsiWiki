@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {renderNote} from './render.js'
+import {renderNote,extractSection} from './render.js'
 test('二级标题不生成横线，单独的 Markdown 分隔线保留一次',async()=>{
  const x={list:[{key:'a.md'}],images:[]}
  const {html}=await renderNote(x,'a.md',()=>'## 第一节\n\n正文\n\n---\n\n## 第二节\n\n### 子节')
@@ -161,4 +161,40 @@ test('语义 Callout、可折叠 Callout、小节嵌入与代码块语言标签'
  assert.doesNotMatch(html,/不要出现的内容/)
  assert.doesNotMatch(html,/第三章不应出现/)
  assert.match(html,/<pre data-lang="yaml"><code class="language-yaml">/)
+})
+
+test('链接仅放行白名单协议，拦截非标准协议、畸形外链与锚点图片，且标题提取无回溯隐患',async()=>{
+ const src=[
+  '[合法HTTPS](https://example.org/a)',
+  '[协议相对](//example.org/b)',
+  '[邮箱](mailto:test@example.org)',
+  '[电话](tel:+8610086)',
+  '[锚点](#section)',
+  '[站内](/wiki/demo)',
+  '[SMB](smb://attacker.invalid/share)',
+  '[MSDT](ms-msdt:id)',
+  '[Data链接](data:image/png;base64,iVBORw0KGgo=)',
+  '[畸形HTTPS](https:evil.com/path)',
+  '[单斜杠HTTPS](https:/evil.com/path)',
+  '![锚点图](#anchor)'
+ ].join('\n\n')
+ const {html}=await renderNote({list:[{key:'a.md'}],images:[]},'a.md',()=>src)
+ assert.match(html,/<a href="https:\/\/example\.org\/a" rel="noopener noreferrer">合法HTTPS<\/a>/)
+ assert.match(html,/<a href="\/\/example\.org\/b" rel="noopener noreferrer">协议相对<\/a>/)
+ assert.match(html,/<a href="mailto:test@example\.org">邮箱<\/a>/)
+ assert.match(html,/<a href="tel:\+8610086">电话<\/a>/)
+ assert.match(html,/<a href="#section">锚点<\/a>/)
+ assert.match(html,/<a href="\/wiki\/demo">站内<\/a>/)
+ for(const label of ['SMB','MSDT','Data链接','畸形HTTPS','单斜杠HTTPS']){
+  assert.match(html,new RegExp('<a href="#missing">'+label+'<\\/a>'))
+ }
+ assert.doesNotMatch(html,/smb:|ms-msdt:|href="data:|https:evil\.com|https:\/evil\.com|<img[^>]+src="#anchor"/)
+ assert.match(html,/图片地址不可用/)
+
+ assert.equal(extractSection('## C#\n正文\n## Next ##\n下节','C#'),'## C#\n正文')
+ assert.equal(extractSection('## Next ##\n下节','Next'),'## Next ##\n下节')
+ const longHeading='## title'+' '.repeat(40000)+'x\nbody'
+ const t0=performance.now()
+ assert.equal(extractSection(longHeading,'nope'),null)
+ assert.ok(performance.now()-t0<200,'extractSection took too long')
 })

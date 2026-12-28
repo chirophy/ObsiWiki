@@ -1,7 +1,7 @@
 services:
   obsiwiki:
     build: .
-    image: obsiwiki:1.1.4
+    image: obsiwiki:1.1.5
     ports:
       - "127.0.0.1:${WIKI_PORT:-8138}:8138"
     volumes:
@@ -9,4 +9,8 @@ services:
     environment:
       SITE_TITLE: "${SITE_TITLE:-ObsiWiki}"
     read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped

@@ -12,6 +12,8 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -29,6 +31,12 @@ import (
 
 //go:embed dist
 var static embed.FS
+
+func init() {
+	_ = mime.AddExtensionType(".woff2", "font/woff2")
+	_ = mime.AddExtensionType(".woff", "font/woff")
+	_ = mime.AddExtensionType(".ttf", "font/ttf")
+}
 
 type Note struct {
 	Links                                       []string `json:"links,omitempty"`
@@ -100,14 +108,44 @@ func parseDocument(key string, raw []byte) (*Note, bool) {
 		Draft   bool
 		Publish *bool
 	}
-	if strings.HasPrefix(body, "---\n") {
+	if firstLine, _, hasNL := strings.Cut(body, "\n"); hasNL && strings.TrimRight(firstLine, " \t") == "---" {
 		lines := strings.Split(body, "\n")
 		i := 1
 		for i < len(lines) && strings.TrimSpace(lines[i]) != "---" {
 			i++
 		}
-		if i == len(lines) || yaml.Unmarshal([]byte(strings.Join(lines[1:i], "\n")), &meta) != nil {
+		if i == len(lines) {
 			return nil, true
+		}
+		fm := []byte(strings.Join(lines[1:i], "\n"))
+		var rawFields map[string]yaml.Node
+		if yaml.Unmarshal(fm, &meta) != nil || yaml.Unmarshal(fm, &rawFields) != nil {
+			return nil, true
+		}
+		for k, v := range rawFields {
+			if strings.EqualFold(k, "draft") {
+				if v.Tag == "!!null" {
+					continue
+				}
+				var b bool
+				if v.Decode(&b) != nil {
+					return nil, true
+				}
+				if b {
+					return nil, false
+				}
+			} else if strings.EqualFold(k, "publish") {
+				if v.Tag == "!!null" {
+					continue
+				}
+				var b bool
+				if v.Decode(&b) != nil {
+					return nil, true
+				}
+				if !b {
+					return nil, false
+				}
+			}
 		}
 		if meta.Draft || (meta.Publish != nil && !*meta.Publish) {
 			return nil, false
@@ -716,8 +754,9 @@ next:
 func (w *Wiki) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	h := rw.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
 	h.Set("Referrer-Policy", "no-referrer")
-	h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	h.Set("Cache-Control", "no-store")
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		h.Set("Allow", "GET, HEAD")
@@ -765,18 +804,24 @@ func (w *Wiki) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer root.Close()
-		file, err := root.Open(filepath.FromSlash(k))
+		rel := filepath.FromSlash(k)
+		if linfo, err := root.Lstat(rel); err != nil || !linfo.Mode().IsRegular() {
+			http.NotFound(rw, r)
+			return
+		}
+		file, err := root.Open(rel)
 		if err != nil {
 			http.NotFound(rw, r)
 			return
 		}
 		defer file.Close()
-		var modTime time.Time
-		if info, err := file.Stat(); err == nil {
-			modTime = info.ModTime()
+		info, err := file.Stat()
+		if err != nil || !info.Mode().IsRegular() {
+			http.NotFound(rw, r)
+			return
 		}
 		h.Set("Cache-Control", "no-cache")
-		http.ServeContent(rw, r, k, modTime, file)
+		http.ServeContent(rw, r, k, info.ModTime(), file)
 	case "/theme-init.js":
 		b, _ := static.ReadFile("dist/theme-init.js")
 		h.Set("Content-Type", "text/javascript; charset=utf-8")
@@ -855,12 +900,62 @@ func (w *Wiki) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			http.NotFound(rw, r)
 			return
 		}
+		rel := strings.TrimPrefix(r.URL.Path, "/")
 		sub, _ := fs.Sub(static, "dist")
+		if !fs.ValidPath(rel) {
+			http.NotFound(rw, r)
+			return
+		}
+		info, err := fs.Stat(sub, rel)
+		if err != nil || info.IsDir() {
+			http.NotFound(rw, r)
+			return
+		}
 		h.Set("Cache-Control", "public,max-age=31536000,immutable")
-		http.FileServerFS(sub).ServeHTTP(rw, r)
+		http.ServeFileFS(rw, r, sub, rel)
 	}
 }
+func healthcheckURL(host, port string) string {
+	h := strings.Trim(strings.TrimSpace(host), "[]")
+	switch h {
+	case "", "0.0.0.0":
+		h = "127.0.0.1"
+	case "::":
+		h = "::1"
+	}
+	return "http://" + net.JoinHostPort(h, port) + "/healthz"
+}
+
+func runHealthcheck(host, port string) error {
+	client := &http.Client{
+		Timeout:   3 * time.Second,
+		Transport: &http.Transport{Proxy: nil},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := client.Get(healthcheckURL(host, port))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("healthcheck: HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		if len(os.Args) != 2 {
+			log.Fatal("usage: ObsiWiki [check | healthcheck | assign-ids [--write]]")
+		}
+		if err := runHealthcheck(env("HOST", "127.0.0.1"), env("PORT", "8138")); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	dir, err := filepath.Abs(env("VAULT_DIR", "example"))
 	if err != nil {
 		log.Fatal(err)
@@ -882,7 +977,7 @@ func main() {
 	}
 	if len(os.Args) > 1 {
 		if os.Args[1] != "assign-ids" || len(os.Args) > 3 || (len(os.Args) == 3 && os.Args[2] != "--write") {
-			log.Fatal("usage: ObsiWiki [check | assign-ids [--write]]")
+			log.Fatal("usage: ObsiWiki [check | healthcheck | assign-ids [--write]]")
 		}
 		if err := w.assignIDs(len(os.Args) == 3); err != nil {
 			log.Fatal(err)
@@ -912,6 +1007,7 @@ func main() {
 		Handler:           w,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    64 << 10,
 	}

@@ -5,6 +5,7 @@ vault/
 .env
 *.zip
 *.exe
+/wiki
 .obsidian/
 *.log
 .env.*
