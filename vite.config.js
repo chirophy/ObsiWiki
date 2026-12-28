@@ -17,7 +17,9 @@ function pinyinDictionary(){
   this.emitFile({type:'asset',fileName:'assets/pinyin-license.txt',source:readFileSync('node_modules/pinyin-pro/LICENSE')})
  }}
 }
+const {version}=JSON.parse(readFileSync(new URL('./package.json',import.meta.url),'utf8'))
 export default defineConfig({
+ define:{__APP_VERSION__:JSON.stringify(version)},
  plugins:[vue(),pinyinDictionary()],
  build:{
   rollupOptions:{

@@ -7,6 +7,7 @@ import Landscape from './Landscape.vue'
 import SearchDialog from './SearchDialog.vue'
 import Lightbox from './Lightbox.vue'
 import Tree from './Tree.vue'
+const appVersion=__APP_VERSION__
 const route=shallowRef(routeOf(location.href))
 const wiki=computed(()=>route.value.wiki)
 const pending=ref(false)
@@ -315,7 +316,7 @@ function loadImage(event){
 <time :datetime="dateText(n)">{{dateText(n)}}</time>
 </a>
 </section>
-<footer><span>Powered by ObsiWiki</span><span>Markdown · Obsidian</span></footer>
+<footer><span>Powered by ObsiWiki v{{appVersion}}</span><span>Markdown · Obsidian</span></footer>
 </main>
 <div v-else class="layout">
 <div class="shade" v-if="menu||tocOpen" @click="menu=false;tocOpen=false"></div>
