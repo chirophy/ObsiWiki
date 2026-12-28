@@ -99,8 +99,16 @@ let serial=0,retry=null,transition,failedIndex=false
 function addCopyButtons(){
  for(const pre of article.value?.querySelectorAll('pre')||[]){
   const code=pre.querySelector('code')
-  if(!code||pre.querySelector('button'))continue
-  const b=document.createElement('button');b.textContent='复制'
+  if(!code||pre.parentElement?.classList.contains('code-block'))continue
+  const wrap=document.createElement('div')
+  wrap.className='code-block'
+  if(pre.dataset.lang)wrap.dataset.lang=pre.dataset.lang
+  pre.replaceWith(wrap)
+  wrap.append(pre)
+  const b=document.createElement('button')
+  b.type='button'
+  b.className='copy-btn'
+  b.textContent='复制'
   let timer
   b.onclick=async()=>{
    try{
@@ -110,7 +118,7 @@ function addCopyButtons(){
     timer=setTimeout(()=>{b.textContent='复制'},1600)
    }catch{b.textContent='请手动复制'}
   }
-  pre.append(b)
+  wrap.append(b)
  }
 }
 function position(u,y,smooth){

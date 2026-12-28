@@ -106,7 +106,14 @@ pre{position:relative;overflow:auto;background:#202121;color:#ecece8;padding:20p
 .dark pre{background:#1a1a19}
 pre[data-lang]{padding-top:36px}
 pre[data-lang]:before{content:attr(data-lang);position:absolute;left:16px;top:10px;font:600 11px/1 Consolas,monospace;letter-spacing:.06em;text-transform:uppercase;color:#9b9ea8;pointer-events:none}
-pre code{color:inherit;background:none;padding:0;border:none}pre button{position:absolute;right:8px;top:6px;font-size:12px;color:#c9cbd2;padding:5px 9px}pre button:hover{background:#333;color:#fff}
+.code-block{position:relative;margin:16px 0}
+.code-block pre{margin:0;padding-top:36px}
+.code-block[data-lang]:before{content:attr(data-lang);position:absolute;left:16px;top:10px;z-index:1;font:600 11px/1 Consolas,monospace;letter-spacing:.06em;text-transform:uppercase;color:#9b9ea8;pointer-events:none}
+.code-block pre[data-lang]:before{content:none}
+pre code{color:inherit;background:none;padding:0;border:none}
+pre button,.code-block .copy-btn{position:absolute;right:8px;top:6px;z-index:1;font-size:12px;color:#c9cbd2;background:rgba(32,33,33,.9);padding:5px 9px}
+.dark pre button,.dark .code-block .copy-btn{background:rgba(26,26,25,.9)}
+pre button:hover,.code-block .copy-btn:hover{background:#333;color:#fff}
 .hljs-string,.hljs-regexp,.hljs-attr{color:#9de3cb}
 .hljs-keyword,.hljs-selector-tag,.hljs-built_in{color:#ffb18b}
 .hljs-number,.hljs-literal,.hljs-symbol,.hljs-bullet{color:#f5c28b}
