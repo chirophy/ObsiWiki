@@ -805,3 +805,33 @@ func TestHealthzETagSSRAndTags(t *testing.T) {
 		t.Fatalf("code block tag should not match: %v", hits)
 	}
 }
+
+func TestTrustedImageHostsConfig(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.md"), []byte("![ok](https://4b5aa40.webp.li/a.png)\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".obsiwiki.yaml"), []byte("images:\n  trusted_hosts:\n    - 4b5aa40.webp.li\n    - '*.example.net'\n    - '4B5AA40.WEBP.LI'\n    - 'https://bad.host/path'\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	w := &Wiki{root: dir}
+	if err := w.scan(); err != nil {
+		t.Fatal(err)
+	}
+	idx := w.current.Load()
+	if len(idx.TrustedImageHosts) != 2 || idx.TrustedImageHosts[0] != "4b5aa40.webp.li" || idx.TrustedImageHosts[1] != "*.example.net" {
+		t.Fatalf("unexpected trusted hosts: %v", idx.TrustedImageHosts)
+	}
+	if err := idx.checkConfig(dir); err != nil {
+		t.Fatal(err)
+	}
+	foundWarn := false
+	for _, f := range idx.findings {
+		if f.kind == "可信图床域名格式异常" && f.target == "https://bad.host/path" {
+			foundWarn = true
+		}
+	}
+	if !foundWarn {
+		t.Fatalf("expected invalid trusted host warning, got %v", idx.findings)
+	}
+}

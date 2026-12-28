@@ -52,22 +52,23 @@ type Note struct {
 }
 type Stamp struct{ Size, Time int64 }
 type Index struct {
-	findings   []finding
-	invalid    map[string]bool
-	Redirect   bool              `json:"redirect"`
-	Folders    map[string]string `json:"folders,omitempty"`
-	folderKeys map[string]string
-	Version    int64             `json:"version"`
-	Home       homeSettings      `json:"home"`
-	Banner     bannerSettings    `json:"banner"`
-	Site       string            `json:"site"`
-	List       []*Note           `json:"list"`
-	Images     []string          `json:"images"`
-	Aliases    map[string]string `json:"aliases,omitempty"`
-	notes      map[string]*Note
-	files      map[string]Stamp
-	routes     map[string]string
-	config     navigation
+	findings          []finding
+	invalid           map[string]bool
+	Redirect          bool              `json:"redirect"`
+	Folders           map[string]string `json:"folders,omitempty"`
+	folderKeys        map[string]string
+	Version           int64             `json:"version"`
+	Home              homeSettings      `json:"home"`
+	Banner            bannerSettings    `json:"banner"`
+	Site              string            `json:"site"`
+	List              []*Note           `json:"list"`
+	Images            []string          `json:"images"`
+	TrustedImageHosts []string          `json:"trusted_image_hosts,omitempty"`
+	Aliases           map[string]string `json:"aliases,omitempty"`
+	notes             map[string]*Note
+	files             map[string]Stamp
+	routes            map[string]string
+	config            navigation
 }
 type Wiki struct {
 	root    string
@@ -306,9 +307,30 @@ type BannerItem struct {
 	} `json:"links,omitempty"`
 }
 
+type imageSettings struct {
+	TrustedHosts []string `yaml:"trusted_hosts" json:"trusted_hosts,omitempty"`
+}
+
+var trustedHostPattern = regexp.MustCompile(`^(?:\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
+
+func normalizeTrustedHosts(raw []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, entry := range raw {
+		host := strings.ToLower(strings.TrimSpace(entry))
+		if !trustedHostPattern.MatchString(host) || seen[host] {
+			continue
+		}
+		seen[host] = true
+		out = append(out, host)
+	}
+	return out
+}
+
 type navigation struct {
 	Banner  bannerSettings    `yaml:"banner"`
 	Routing routingSettings   `yaml:"routing"`
+	Images  imageSettings     `yaml:"images"`
 	Folders map[string]string `yaml:"folders"`
 	Home    homeSettings      `yaml:"home"`
 	Sort    string            `yaml:"sort"`
@@ -360,6 +382,12 @@ func (x *Index) checkConfig(root string) error {
 	for k, v := range x.config.Aliases {
 		if x.notes[v] == nil || cleanRoute(k) != k || k == "" {
 			x.warn("旧地址映射需核对", k, v)
+		}
+	}
+	for _, raw := range x.config.Images.TrustedHosts {
+		host := strings.ToLower(strings.TrimSpace(raw))
+		if !trustedHostPattern.MatchString(host) {
+			x.warn("可信图床域名格式异常", file, raw)
 		}
 	}
 	return nil
@@ -565,6 +593,7 @@ func (w *Wiki) scan() error {
 	}
 	idx.Home = idx.config.Home
 	idx.Banner = idx.config.Banner
+	idx.TrustedImageHosts = normalizeTrustedHosts(idx.config.Images.TrustedHosts)
 	if title := strings.TrimSpace(idx.Banner.Title); title != "" {
 		idx.Site = title
 	}

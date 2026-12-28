@@ -20,6 +20,14 @@ test('Notion 提示、中文加粗、空链接、任务框和外链图片',async
  assert.doesNotMatch(p.html,/<img /)
  assert.match(p.html,/&lt;/)
 })
+test('可信图床白名单域名直接渲染 HTTPS 图片，未授权和 HTTP 仍保持隔离',async()=>{
+ const note='![自有图床](https://4b5aa40.webp.li/a.png)\n\n![子域匹配](https://cdn.example.net/b.png)\n\n![未授权](https://evil.com/c.png)\n\n![HTTP](http://4b5aa40.webp.li/d.png)'
+ const p=await renderNote({list:[{key:'a.md'}],images:[],trusted_image_hosts:['4b5aa40.webp.li','*.example.net']},'a.md',()=>note)
+ assert.match(p.html,/<img loading="lazy" referrerpolicy="no-referrer" alt="自有图床" src="https:\/\/4b5aa40\.webp\.li\/a\.png">/)
+ assert.match(p.html,/<img loading="lazy" referrerpolicy="no-referrer" alt="子域匹配" src="https:\/\/cdn\.example\.net\/b\.png">/)
+ assert.match(p.html,/class="remote-image" data-src="https:\/\/evil\.com\/c\.png"/)
+ assert.match(p.html,/<a rel="noopener noreferrer" target="_blank" href="http:\/\/4b5aa40\.webp\.li\/d\.png">HTTP<\/a>/)
+})
 test('内部短链和相对路径均使用自定义路由',async()=>{
  const p=await renderNote({list:[{key:'a.md'},{key:'b.md',route:'/wiki/docs/b'}],images:[]},'a.md',()=>'[[b]] [文档](b.md)')
  assert.equal(p.html.split('href="/wiki/docs/b"').length,3)

@@ -172,7 +172,10 @@ for(const type of ['image','link_open']){
         if((u.protocol!=='https:'&&u.protocol!=='http:')||u.username||u.password||!u.hostname)return '图片地址不可用'
         const name=esc(textOf(t.children)||'外链图片')
         const href=esc(u.href)
-        if(u.protocol==='https:')return '<button type="button" class="remote-image" data-src="'+href+'" data-alt="'+name+'">加载图片 · '+esc(u.hostname)+'</button>'
+        if(u.protocol==='https:'){
+          if(env.isTrustedHost?.(u.hostname))return '<img loading="lazy" referrerpolicy="no-referrer" alt="'+name+'" src="'+href+'">'
+          return '<button type="button" class="remote-image" data-src="'+href+'" data-alt="'+name+'">加载图片 · '+esc(u.hostname)+'</button>'
+        }
         return '<a rel="noopener noreferrer" target="_blank" href="'+href+'">'+name+'</a>'
       }catch{return '图片地址不可用'}
     }
@@ -293,6 +296,11 @@ export function extractSection(body,heading){
 export async function renderNote(index,key,read){
   const notes=new Map(index.list.map(d=>[d.key,{...d}]))
   const assets=new Set(index.images),lookup=new Map(),pages=new Map()
+  const trustedHosts=(index.trusted_image_hosts||[]).map(h=>String(h).trim().toLowerCase()).filter(Boolean)
+  const isTrustedHost=hostname=>{
+    const host=String(hostname||'').toLowerCase()
+    return trustedHosts.some(rule=>rule.startsWith('*.')?host.endsWith(rule.slice(1))&&host.length>rule.length-1:host===rule)
+  }
   for(const k of [...notes.keys(),...assets]){
     const parts=norm(k).split('/')
     while(parts.length){
@@ -321,14 +329,14 @@ export async function renderNote(index,key,read){
       (notes.has(k)||assets.has(k)?k:lookup.get(norm(k)))
   }
   function renderSnippet(key,body,parents,budget){
-    const env={depth:parents.length,chain:[...parents,key],budget,render,renderSnippet,key,notes,find,toc:[],ids:new Map(),refs:new Set()}
+    const env={depth:parents.length,chain:[...parents,key],budget,render,renderSnippet,isTrustedHost,key,notes,find,toc:[],ids:new Map(),refs:new Set()}
     return md.render(body,env)
   }
   function render(key,parents=[],budget={left:16}){
     if(!parents.length&&pages.has(key))return pages.get(key)
     const doc=notes.get(key)
     if(!doc)return
-    const env={depth:parents.length,chain:[...parents,key],budget,render,renderSnippet,key,notes,find,toc:[],ids:new Map(),refs:new Set()}
+    const env={depth:parents.length,chain:[...parents,key],budget,render,renderSnippet,isTrustedHost,key,notes,find,toc:[],ids:new Map(),refs:new Set()}
     const html=md.render(doc.body,env)
     const page={html,toc:env.toc,refs:[...env.refs]}
     if(!parents.length)pages.set(key,page)

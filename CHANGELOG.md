@@ -1,5 +1,11 @@
 # 更新记录
 
+## 1.1.3
+
+- 新增可信外链图床白名单配置（`.obsiwiki.yaml` 的 `images.trusted_hosts`，支持精确域名与 `*.example.com` 子域通配）：白名单内的 HTTPS 外链图片将直接渲染并支持点击灯箱预览，无需逐张点击加载；未列入白名单的外链与 HTTP 图片仍维持原有隐私隔离策略。
+- `ObsiWiki check` 同步增加 `images.trusted_hosts` 域名格式校验，并补充前后端回归测试与配置参考说明。
+- 从 1.1.2 升级无需转换笔记或改写现有配置，保留原笔记目录及环境变量文件即可。
+
 ## 1.1.2
 
 - 首页页脚 `Powered by ObsiWiki` 后新增自动同步的版本号显示（如 `Powered by ObsiWiki v1.1.2`），方便区分当前运行版本。

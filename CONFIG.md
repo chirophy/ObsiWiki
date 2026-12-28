@@ -35,6 +35,9 @@ routing:
   lowercase: true
   separator: "-"
   redirect: true
+images:
+  trusted_hosts:
+    - img.example.com
 folders:
   写作: writing
   实践: practice
@@ -58,6 +61,7 @@ aliases:
 | `routing.mode` | 默认 `original` 使用原始路径。可选 `pinyin` 转拼音、`short` 用短地址。自动地址可能随文件移动而改变。 |
 | `routing.lowercase`、`routing.separator` | 拼音模式默认将英文字母转小写，分隔符仅支持 `-` 或 `_`，默认 `-`。 |
 | `routing.redirect` | 默认开启规范地址跳转。关闭后旧地址仍可解析。 |
+| `images.trusted_hosts` | 可信外链图床 HTTPS 域名白名单（支持精确域名和 `*.example.com` 子域通配）。白名单内的 HTTPS 外链图片将直接渲染显示，无需点击加载；其他外链仍保持点击加载以保护隐私。 |
 | `folders` | 目录路径 → 自定义目录地址。每段用小写英文字母、数字和单连字符，各段用斜杠分隔。 |
 | `routes` | 文件路径 → 完整自定义地址，优先于笔记的 `slug`。 |
 | `aliases` | 旧地址 → 当前文件路径。不能覆盖已有笔记或目录地址，迁移后请验证旧书签。 |
